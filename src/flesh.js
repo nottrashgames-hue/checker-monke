@@ -1,6 +1,6 @@
 // How torn flesh looks: the peeling skin edge, the wounds that close each cut, wet meat, bone and blood.
 import * as THREE from 'three';
-const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=11';
+const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=12';
 const T = { Float32Array, Int8Array, Uint8Array, Uint16Array };
 
 export async function loadFlesh() {
@@ -45,7 +45,8 @@ export function woundMaterial(F, U, stencil) {
     #include <skinning_pars_vertex>
     attribute vec4 aG, cut; ${F.glsl} varying vec2 vUv; varying vec3 vN, vV; varying vec4 vK; varying float vTh; uniform float uTime;
     mat4 blend(vec4 si, vec4 w){ return getBoneMatrix(si.x)*w.x + getBoneMatrix(si.y)*w.y + getBoneMatrix(si.z)*w.z + getBoneMatrix(si.w)*w.w; }
-    void main(){ int j = int(cut.x+.5); vec4 T = uTorn[j]; float tag = aG.y, u = aG.z, side = aG.x; if (T.x <= 0. || (tag > 2.5 && tag < 3.5 && T.x < 1.)) { ${HIDE} }
+    void main(){ int j = int(cut.x+.5); vec4 T = uTorn[j]; float tag = aG.y, u = aG.z, side = aG.x; if (T.x <= 0.) { // whole joints only: hiding part of a wound would drag its triangles across the view
+        ${HIDE} }
       vec3 p = position, W, nn = normal; vK = vec4(tag, u, T.w, T.y < 0. ? 1. : 0.); vTh = cut.z; vUv = uv; float tw = float(j)*1.9 + side*2.6; if (tag < 3.5) vUv = mat2(cos(tw),sin(tw),-sin(tw),cos(tw))*(uv-.5)+.5; else vUv.x += float(j)*.37;
       if (tag < 1.5) p = peel(p, vec4(cut.xyz, 0.));
       if (tag > 3.5 && T.x >= 1.) { // the sleeve, pulled out between two halves that no longer share a bone

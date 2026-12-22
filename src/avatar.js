@@ -6,7 +6,7 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=11`).then(r => r.json()), fetch(`assets/${name}.bin?v=11`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=12`).then(r => r.json()), fetch(`assets/${name}.bin?v=12`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);

@@ -66,7 +66,7 @@ function barrelGeo() {
 // the gun is sculpted by tools/sculpt.mjs
 export async function loadSculpts(names) { return Object.fromEntries(await Promise.all(names.map(async n => [n, await loadSculpt(n)]))); }
 async function loadSculpt(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=11`).then(r => r.json()), fetch(`assets/${name}.bin?v=11`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=12`).then(r => r.json()), fetch(`assets/${name}.bin?v=12`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
@@ -169,7 +169,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
 
   const m4 = new M4(), one = new V3(1, 1, 1), t1 = new V3(), t2 = new V3(), dir = new V3(); let gun = null, lost = 0, T = 0, charge = 0;
   const api = {
-    sel: 0, open: false, menu, home, live, APPEAR, gore, onSelect: null, get gun() { return gun; },
+    sel: 0, open: false, menu, home, live, APPEAR, gore, flesh, onSelect: null, get gun() { return gun; },
     reset() { physics.reset(); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); api.open = false; live.length = 0; },
     side() { return physics.holds.findIndex(h => h?.prop === gun); }, // which hand has the gun, or -1
     select(i) { i = (i + MENU.length) % MENU.length; if (i === api.sel) return; api.sel = i; api.onSelect?.(); },
