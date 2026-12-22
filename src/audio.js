@@ -14,4 +14,14 @@ export function tap(side, power, what) {
   const h = ac.createGain(); h.gain.setValueAtTime(.7 * p, t); h.gain.exponentialRampToValueAtTime(.001, t + .13); o.connect(h).connect(pan); o.start(t); o.stop(t + .15);
 }
 export function key(what) { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); tap(2, .15, 'wood'); o.type = 'square'; o.frequency.value = { digit: 740, channel: 560, preset: 880 }[what]; g.gain.setValueAtTime(.05, t); g.gain.exponentialRampToValueAtTime(.001, t + .08); o.connect(g).connect(master); o.start(t); o.stop(t + .09); }
+// a filtered noise burst with a pitched body: knocks, thuds and splinters
+function knock(vol, hz, len, noiseHz, q = 1, at = 0) {
+  const t = ac.currentTime + at, r = .9 + Math.random() * .2, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = noise; f.type = 'bandpass'; f.frequency.value = noiseHz * r; f.Q.value = q;
+  g.gain.setValueAtTime(.6 * vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len * .7); s.connect(f).connect(g).connect(master); s.start(t, Math.random()); s.stop(t + len);
+  const o = ac.createOscillator(), h = ac.createGain(); o.frequency.setValueAtTime(hz * r, t); o.frequency.exponentialRampToValueAtTime(hz * .55, t + len); h.gain.setValueAtTime(.7 * vol, t); h.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(h).connect(master); o.start(t); o.stop(t + len);
+}
+export function thud(kind, power) { if (!ac || power < .02) return; const v = .15 + power * .85; kind === 'barrel' ? knock(v, 105, .24, 600) : kind === 'gun' ? knock(v * .5, 520, .07, 2600, 2) : knock(v, kind === 'crate' ? 170 : 260, .13, 1300, 1.5); }
+export function crack(v) { if (!ac || v < .02) return; for (let i = 0; i < 6; i++) knock(v * (1 - i * .11), 240 + Math.random() * 260, .10 + Math.random() * .1, 1500 + Math.random() * 2200, 1.2, i * .028 + Math.random() * .015); knock(v, 90, .28, 500); }
+export function grab() { if (ac) knock(.22, 210, .07, 900); }
+export function zap() { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(1100, t + .12); g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .2); o.connect(g).connect(master); o.start(t); o.stop(t + .21); }
 export const suspendAudio = () => ac?.suspend(), resumeAudio = () => ac?.resume();

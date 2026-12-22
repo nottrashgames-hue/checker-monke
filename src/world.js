@@ -96,8 +96,10 @@ export function createWorld(scene, U, palette) {
   // the mirror and the computer live here and never move
   placeMirror(-.72, -2.3, .26);
   const computer = createComputer(scene, { x: .78, z: -1.95, yaw: -.34, wood, dark, stencil: S, reflMatrix: refl.value, ex, rr, palette });
+  const stand = { x: .17, z: -2.12, yaw: 0 }; // the spawn gun lives between them; src/items.js builds it
+  const standBox = { c: new THREE.Vector3(stand.x, .22, stand.z), h: new THREE.Vector3(.16, .22, .11), yaw: 0 };
   return {
-    mirror, computer, boxes: [box, ...computer.boxes], reflMatrix: refl.value, stencil: S,
+    mirror, computer, stand, boxes: [box, standBox, ...computer.boxes], reflMatrix: refl.value, stencil: S,
     inFront: p => (p.x - mirror.position.x) * n.x + (p.z - mirror.position.z) * n.z,
     follow(p) { for (const m of [ground, rground]) m.position.set(Math.round(p.x), 0, Math.round(p.z)); U.uCenter.value.copy(p); },
   };

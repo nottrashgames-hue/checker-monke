@@ -1,1 +1,1 @@
-{"name":"checker-monke","private":true,"type":"module","scripts":{"sculpt":"sh tools/sculpt.sh","serve":"npx http-server -p 8123 -c-1 ."},"devDependencies":{"meshoptimizer":"^0.22.0","three":"^0.186.1"}}
+{"name":"checker-monke","private":true,"type":"module","scripts":{"sculpt":"sh tools/sculpt.sh","serve":"npx http-server -p 8123 -c-1 ."},"devDependencies":{"meshoptimizer":"^0.22.0","rapier":"npm:@dimforge/rapier3d-compat@^0.14.0","three":"^0.186.1"}}
