@@ -8,6 +8,7 @@ A WebXR ape game with arm-swing locomotion on an endless light/dark green checke
 | Right stick left/right | Snap turn |
 | Poke the computer's keys with your index finger | Pick a ready-made colour, or mix one from red, green and blue (0-9) |
 | Grip | Pick things up; let go to drop or throw. Heavy things need two hands |
+| Hold a ragdoll in two places and pull | Rips it apart |
 | Push a held thing into the ground | Lifts you up |
 | Spawn gun: trigger | Spawn what is selected |
 | Spawn gun: B (right hand) or Y (left hand) | Open or close the menu; pick with the stick or poke it with your other hand |

@@ -260,14 +260,48 @@ const GUN = [ // field, colour, gloss, glow, bounds, triangles
   [gunShell, '#f3efe4', .75, 0, [[-.040, -.004, -.098], [.040, .062, .074]], 4000], [gunFrame, '#2b313a', .35, 0, [[-.031, -.096, -.140], [.031, .054, .080]], 4500],
   [gunTrigger, '#aab4bf', 1, 0, [[-.006, -.034, -.026], [.006, .002, .000]], 300], [gunMuzzle, '#f3efe4', .75, 0, [[-.031, -.006, -.170], [.031, .060, -.120]], 2000], [gunGlow, '#3fe9ff', 0, 1, [[-.020, .008, -.166], [.020, .072, .022]], 1500],
 ];
-const gunAll = (x, y, z) => { let d = 9; for (const g of GUN) if (!g[3]) d = Math.min(d, g[0](x, y, z)); return d; };
+/* ---------- wounds for the ragdolls: what is left when a joint is pulled apart. +Y points out of the wound ---------- */
+const hash = n => { const s = Math.sin(n * 127.1 + 3.7) * 43758.5453; return s - Math.floor(s); };
+const lump = (x, y, z, f) => (Math.sin(x * f + 1.3 * Math.sin(z * f * .8)) + Math.sin(y * f * 1.1 + 2 + 1.1 * Math.sin(x * f * .9)) + Math.sin(z * f * .95 + 4 + 1.2 * Math.sin(y * f * .7))) / 3;
+const blend = (a, b, t) => a.map((v, i) => v + (b[i] - v) * clamp(t, 0, 1)), BONE = [.80, .70, .50], BLOOD = [.16, .003, .004], MEAT = [.36, .016, .016], FAT = [.72, .42, .13], SINEW = [.70, .36, .28];
+const bundles = (n, seed, spread, len, rad) => Array.from({ length: n }, (_, i) => { const a = (i + hash(seed + i) * .8) / n * 6.283, R = spread * (.62 + .38 * hash(seed + i * 3 + 1)), h = len * (.35 + .65 * hash(seed + i * 5 + 2)), q = a + (hash(seed + i * 7) - .5) * 1.2, lean = R * (1.0 + .35 * hash(seed + i)); return { a: [Math.cos(a) * R, -.012, Math.sin(a) * R], b: [Math.cos(q) * lean, h, Math.sin(q) * lean], r: rad * (.7 + .6 * hash(seed + i * 11)) }; });
+const MUSCLE = bundles(13, 1, .031, .021, .0088), CORE = bundles(8, 40, .018, .014, .0075), CORDS = bundles(7, 80, .030, .040, .0028);
+const flesh = (x, y, z) => {
+  let d = ell(x, y, z, [0, -.014, 0], [.0465, .0190, .0465]) + lump(x, y, z, 330) * .0016; for (const m of MUSCLE) d = smin(d, cone(x, y, z, m.a, m.b, m.r, m.r * .55), .0035); for (const m of CORE) d = smin(d, cone(x, y, z, m.a, m.b, m.r, m.r * .6), .003);
+  return d + lump(x, y * .35, z, 900) * .0006; // fibres run outward
+};
+const cords = (x, y, z) => { let d = 9; for (const m of CORDS) d = Math.min(d, cone(x, y, z, m.a, m.b, m.r, m.r * .45)); return d + lump(x, y, z, 700) * .0004; };
+const fatRim = (x, y, z) => { const a = Math.atan2(z, x), R = .0425 + .0022 * Math.sin(a * 5 + 1), h = -.004 + .0045 * Math.sin(a * 3) + .0025 * Math.sin(a * 11 + 2); return Math.hypot(Math.hypot(x, z) - R, (y - h) * .8) - .0030 - .0010 * Math.sin(a * 9 + 1) - .0006 * Math.sin(a * 17) + lump(x, y, z, 600) * .0009; };
+const fleshCol = p => { const n = lump(...p, 420) * .5 + .5, deep = sstep(.004, -.010, p[1]); return blend(blend(MEAT, [.52, .06, .045], n * n), BLOOD, deep * .75 + (lump(p[2], p[0], p[1], 210) > .25 ? .5 : 0)); };
+// blood soaks the bone at its root and runs up it in streaks
+const boneCol = (from, to) => p => { const a = Math.atan2(p[2], p[0]), streak = .5 + .5 * Math.sin(a * 4 + Math.sin(p[1] * 260)), t = sstep(to, from, p[1] + streak * .010 - .005) + (lump(...p, 520) > .42 ? .35 : 0); return blend(blend(BONE, [.62, .46, .27], lump(...p, 260) * .5 + .3), [.30, .012, .010], t * .92); };
+// the ball end that popped out of the socket: shaft, neck, head, two knuckles
+const ballBone = (x, y, z) => { let d = cone(x, y, z, [0, -.02, 0], [.002, .030, 0], .0098, .0108); d = smin(d, sph(x, y, z, [-.0045, .0470, .001], .0172), .008); d = smin(d, sph(x, y, z, [.0125, .0390, .003], .0095), .006); d = smin(d, sph(x, y, z, [.006, .0370, -.0100], .0070), .005); return smax(d, -(Math.abs(x + .004) - .0012 + Math.abs(z - .012) * .4), .002) + lump(x, y, z, 520) * .0003; };
+const ballCol = p => { const c = boneCol(.020, .054)(p), top = sstep(.044, .052, p[1]); return blend(c, [.72, .74, .72], top * .8 * (1 - (lump(...p, 300) > .3 ? .7 : 0))); }; // gristle shines on the head
+// a shaft snapped across: hollow, with long splinters
+const snapped = (x, y, z) => { const a = Math.atan2(z, x), R = Math.hypot(x, z), edge = .030 + .0075 * Math.sin(a + .6) + .0045 * Math.abs(((a * 1.9 + 7) % 1) - .5) * 2 + .0055 * Math.abs(((a * 3.3 + 9) % 1) - .5) * 2; let d = R - .0118 - .0022 * sstep(.012, -.012, y) - .0006 * Math.sin(a * 3); d = smax(d, y - edge, .0008); d = smax(d, -(y + .024), .002); return smax(d, -Math.max(R - .0068, .010 - y), .001); };
+const marrow = (x, y, z) => Math.max(Math.hypot(x, z) - .0074, Math.abs(y - .010) - .0115) + lump(x, y, z, 900) * .0016;
+// neck: two vertebrae with the cord trailing out
+const vertebra = (x, y, z, h) => { const Y = y - h; let d = smax(Math.hypot(x, z * 1.15) - .0150 + .0022 * (1 - (Y / .008) ** 2 * .9), Math.abs(Y) - .0078, .003); d = smin(d, cone(x, y, z, [0, h, .012], [0, h - .008, .0350], .0052, .0030), .004); const X = Math.abs(x); d = smin(d, cone(X, y, z, [.010, h, .009], [.0295, h - .002, .0145], .0050, .0030), .004); return smax(d, -Math.max(Math.hypot(x, z - .0165) - .0048, -9), .002); };
+const spine = (x, y, z) => vertebra(x, y, z, 0) + lump(x, y, z, 480) * .0005;
+const discs = (x, y, z) => smax(Math.hypot(x, z * 1.1) - .0146, Math.abs(y + .0128) - .0052, .003) + lump(x, y, z, 700) * .0007;
+const SCRAPS = bundles(9, 200, .019, .006, .0048).map(m => ({ a: [m.a[0], -.012, m.a[2]], b: [m.b[0] * .85, .004 + m.b[1], m.b[2] * .85], r: m.r })), scraps = (x, y, z) => { let d = 9; for (const m of SCRAPS) d = smin(d, cone(x, y, z, m.a, m.b, m.r, m.r * .4), .002); return d + lump(x, y, z, 600) * .0010; };
+const WET = [[flesh, fleshCol, 1, 0, [[-.060, -.036, -.060], [.060, .040, .060]], 1100], [fatRim, p => blend(FAT, [.34, .02, .015], lump(...p, 300) * .9 + .62), .9, 0, [[-.056, -.022, -.056], [.056, .016, .056]], 320], [cords, p => blend(SINEW, MEAT, .4 - p[1] * 9), .9, 0, [[-.050, -.018, -.050], [.050, .046, .050]], 130]];
+const STUMPS = {
+  ball: [...WET, [ballBone, ballCol, .85, 0, [[-.026, -.034, -.026], [.026, .068, .026]], 380]],
+  shaft: [...WET, [snapped, boneCol(.012, .046), .75, 0, [[-.017, -.028, -.017], [.017, .052, .017]], 380], [marrow, p => blend([.20, .006, .008], [.42, .06, .03], lump(...p, 700)), 1, 0, [[-.012, -.006, -.012], [.012, .026, .012]], 60]],
+  hole: WET,
+  vertebra: [[spine, boneCol(-.016, .010), .85, 0, [[-.036, -.014, -.022], [.036, .014, .042]], 320], [discs, p => blend([.62, .50, .43], [.40, .03, .02], lump(...p, 420) * .8 + .3), 1, 0, [[-.018, -.022, -.018], [.018, -.004, .018]], 80], [scraps, fleshCol, 1, 0, [[-.032, -.024, -.032], [.032, .020, .032]], 210]],
+};
+const MODEL = STUMPS[process.argv[2]] ?? GUN;
+const gunAll = (x, y, z) => { let d = 9; for (const g of MODEL) if (!g[3]) d = Math.min(d, g[0](x, y, z)); return d; };
 function buildGun() {
   const out = { p: [], n: [], ao: [], col: [], fx: [], index: [] }, hex = h => [1, 3, 5].map(i => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2);
-  for (const [f, colour, gloss, glow, [lo, hi], tris] of GUN) {
-    const h = .00105, { P, T } = mesh(f, lo, hi, h, false), nrm = new Float32Array(P.length * 3), C = hex(colour);
+  for (const [f, colour, gloss, glow, [lo, hi], tris] of MODEL) {
+    const h = .00105, { P, T } = mesh(f, lo, hi, h, false), nrm = new Float32Array(P.length * 3), C = typeof colour === 'function' ? null : hex(colour);
     const snap = p => { for (let k = 0; k < 2; k++) { const n = grad(f, p, .0004), d = clamp(f(...p), -h * .5, h * .5); for (let c = 0; c < 3; c++) p[c] -= n[c] * d * .8; } return grad(f, p, .0004); };
     P.forEach((p, i) => nrm.set(snap(p), i * 3)); const [idx] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(T), new Float32Array(P.flat()), 3, nrm, 3, [.25, .25, .25], null, tris * 3, .02, []), map = new Map(), base = out.p.length / 3;
-    for (const v of idx) { if (!map.has(v)) { map.set(v, base + map.size); const p = P[v], n = [...nrm.slice(v * 3, v * 3 + 3)]; out.p.push(...p); out.n.push(...n); out.col.push(...C); out.fx.push(gloss, glow); out.ao.push(glow ? 1 : gunAo(p, n)); } out.index.push(map.get(v)); }
+    for (const v of idx) { if (!map.has(v)) { map.set(v, base + map.size); const p = P[v], n = [...nrm.slice(v * 3, v * 3 + 3)]; out.p.push(...p); out.n.push(...n); out.col.push(...(C ?? colour(p))); out.fx.push(gloss, glow); out.ao.push(glow ? 1 : gunAo(p, n)); } out.index.push(map.get(v)); }
     console.log(' ', f.name, T.length / 3, '->', idx.length / 3);
   }
   return out;
@@ -278,9 +312,9 @@ function gunAo(p, n) {
   return o / w;
 }
 
-// usage: node tools/sculpt.mjs head|body|gun   (independent, so `npm run sculpt` runs both at once)
-const part = process.argv[2], t0 = Date.now();
-const m = part === 'gun' ? buildGun() : part === 'head'
+// usage: node tools/sculpt.mjs head|body|gun|ball|shaft|hole|vertebra   (independent, so `npm run sculpt` runs both at once)
+const part = process.argv[2], hard = part === 'gun' || part in STUMPS, t0 = Date.now();
+const m = hard ? buildGun() : part === 'head'
   ? build('head', headField, [-.18, -.18, -.18], [.18, .23, .21], .004, 9000, false)
   : build('body', bodyField, [-.756, -.88, -.16], [.756, -.02, .25], .0042, 17000, true);
 
@@ -290,12 +324,12 @@ const i8 = a => Int8Array.from(a, v => Math.round(clamp(v, -1, 1) * 127));
 const u8 = a => Uint8Array.from(a, v => Math.round(clamp(v, 0, 1) * 255));
 push('position', new Float32Array(m.p)); push('normal', i8(m.n)); push('ao', u8(m.ao));
 
-if (part === 'gun') { push('color', u8(m.col.map(c => c ** (1 / 2.2)))); push('fx', u8(m.fx)); } else { push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn)); }
+if (hard) { push('color', u8(m.col.map(c => c ** (1 / 2.2)))); push('fx', u8(m.fx)); } else { push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn)); }
 push('index', new Uint16Array(m.index));
 // ragdolls share the vertices but draw a lighter set of triangles
-if (part !== 'gun') push('lod', new Uint16Array(MeshoptSimplifier.simplify(new Uint32Array(m.index), new Float32Array(m.p), 3, Math.floor(m.index.length * .36 / 3) * 3, .03, [])[0]));
+if (!hard) push('lod', new Uint16Array(MeshoptSimplifier.simplify(new Uint32Array(m.index), new Float32Array(m.p), 3, Math.floor(m.index.length * .36 / 3) * 3, .03, [])[0]));
 if (m.si?.length) { push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
-const meta = part === 'gun' ? { layout } : { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
+const meta = hard ? { layout } : { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
 writeFileSync(`assets/${part}.bin`, Buffer.concat(chunks));
 writeFileSync(`assets/${part}.json`, JSON.stringify(meta));
 console.log(part, 'bytes', off, 'in', ((Date.now() - t0) / 1000).toFixed(1) + 's');

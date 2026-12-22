@@ -5,7 +5,7 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=8`).then(r => r.json()), fetch(`assets/${name}.bin?v=8`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=9`).then(r => r.json()), fetch(`assets/${name}.bin?v=9`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -40,19 +40,31 @@ const bodyMask = `
   skin = min(skin, -vPalm);
   float ink = 0., shade = 1.;`;
 
+// ragdolls can be torn: uTear is one number per joint (neck; right shoulder, elbow, wrist; left the same), 0 whole, 1 off.
+// Which side of a joint a vertex is on comes from its bone weights, so the rip follows the sculpt's own skinning.
+const tearVertex = `
+#ifdef USE_SKINNING
+  vec4 si = skinIndex; vCut = vec3(0.); vGash = vec3(0.); float bone0 = position.x > 0. ? 2. : 16.; int j0 = position.x > 0. ? 1 : 4;
+  for (int k = 0; k < 3; k++) { float T = uTear[j0 + k]; if (T <= 0.) continue; float K = float(k), far = 0.; for (int c = 0; c < 4; c++) far += skinWeight[c] * clamp(seg(si[c]) - K, 0., 1.);
+    vGash[k] = 1. - abs(far - .5) * 2.; if (T < 1.) continue; float side = step(.5, far); vCut[k] = side;
+    for (int c = 0; c < 4; c++) { float g = seg(si[c]); if (side > .5 && g < K + .75) si[c] = bone0 + (k == 0 ? 0. : k == 1 ? 1. : 4.); if (side < .5 && g > K + .25) si[c] = k == 0 ? 0. : bone0 + K - 1.; } }
+  mat4 boneMatX = getBoneMatrix(si.x), boneMatY = getBoneMatrix(si.y), boneMatZ = getBoneMatrix(si.z), boneMatW = getBoneMatrix(si.w);
+#endif`;
+const tearPars = `uniform float uTear[7]; varying vec3 vCut; varying vec3 vGash; float seg(float b){ if(b<1.5) return 0.; float k=mod(b-2.,14.); return k<.5?1.:k<3.5?2.:k<10.5?3.:k<11.5?1.5:k<12.5?2.:2.5; }`;
 export function furMaterial(head, U, stencil, scan) {
-  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, ...stencil });
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, side: scan ? THREE.DoubleSide : THREE.FrontSide, ...stencil });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
       attribute float ao; attribute float palm; attribute vec3 furPos; attribute vec3 furNormal;
-      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn;`)
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; ${scan ? tearPars : ''}`)
+      .replace('#include <skinbase_vertex>', scan ? tearVertex : '#include <skinbase_vertex>')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
       vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn;
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; ${scan ? 'uniform float uTear[7]; varying vec3 vCut; varying vec3 vGash;' : ''} uniform vec2 uBlood;
       uniform sampler2D uFurTex, uNoise; uniform float uScan; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
-      float gFuzz;`)
+      float gFuzz, gGore, f0;`)
       .replace('#include <color_fragment>', `
       vec3 w = abs(vFn); w = w*w*w; w /= w.x+w.y+w.z;
       float f = texture2D(uFurTex, vFp.zy*3.6).r*w.x + texture2D(uFurTex, vFp.xz*3.6).r*w.y + texture2D(uFurTex, vFp.xy*3.6).r*w.z;
@@ -63,11 +75,22 @@ export function furMaterial(head, U, stencil, scan) {
       vec3 hide = uSkin * (.70+.42*f) * (.86+.28*blot) * shade;
       vec3 c = mix(fur, hide, sk);
       c = mix(c, vec3(.018,.014,.016), ink*.94);
+      float gore = 0.;
+      ${scan ? `vec3 q = vec3(abs(vRest.x), vRest.yz); int j0 = vRest.x > 0. ? 1 : 4; float rag = (blot-.5)*.085 + (f-.5)*.035;
+        ${head ? '' : 'if (uTear[0] >= 1. && vRest.y > -.158 + rag*.35 && q.x < .10) discard; if (any(greaterThan(vCut, vec3(.01))) && any(lessThan(abs(vCut-.5), vec3(.49)))) discard;'}
+        gore = max(gore, min(1., uTear[0]*1.4) * (1.-smoothstep(.02, .05+.075*uTear[0], distance(q, vec3(0.,-.135,.072)) - ${head ? '.045' : '.055'} + rag)));
+        ${head ? '' : `for (int k=0;k<3;k++) { float T = uTear[j0+k]; vec3 J = k==0 ? vec3(.142,-.215,.072) : k==1 ? vec3(.3533,-.4418,.072) : vec3(.5646,-.6687,.072);
+          gore = max(gore, min(1., T*1.4) * (1.-smoothstep(.02, .035+.070*T, distance(q, J) - .042 + rag))); gore = max(gore, smoothstep(1.06-T*.95, 1.12-T*.95, vGash[k] + rag*3.)*step(.001,T)); }`}
+        float wet = texture2D(uNoise, vFp.xy*5.+vFp.z*3.).r; c = mix(c, mix(vec3(.13,.002,.003), vec3(.36,.018,.014), smoothstep(.35,.7,wet)), gore*.96);
+        if (!gl_FrontFacing) { c = vec3(.17,.006,.006); gore = 1.; }` : head ? '' : `
+        float hb = uBlood[vRest.x > 0. ? 0 : 1]; if (hb > 0.) { float reach = dot(vec3(abs(vRest.x), vRest.yz) - vec3(.5646,-.6687,.072), vec3(.6816,-.7317,0.)); float b2 = texture2D(uNoise, vFp.xy*2.3+vFp.z*1.7).r;
+          gore = smoothstep(1.-hb*1.05, 1.18-hb*1.05, smoothstep(-.10,.05,reach)*.75 + (b2-.5)*1.3 + (f-.5)*.3) * smoothstep(-.12,-.02,reach); c = mix(c, vec3(.24,.006,.007), gore*.92); }`}
       float a = mix(.30,1.,vAo); c *= mix(vec3(a*a), vec3(1.), a) ;
-      diffuseColor.rgb = c; gFuzz = (1.-sk*.6)*(.55+.9*f);`)
+      diffuseColor.rgb = c; gFuzz = (1.-sk*.6)*(.55+.9*f)*(1.-gore*.9); gGore = gore; f0 = f;`)
       .replace('#include <opaque_fragment>', `
       float rim = pow(1.-clamp(dot(normalize(vViewPosition), normal),0.,1.), 3.);
       outgoingLight += uTip * rim * gFuzz * .34 * vAo;
+      { vec3 vd = normalize(vViewPosition), sun = normalize((viewMatrix*vec4(.4,.8,.45,0.)).xyz); outgoingLight += (gl_FrontFacing ? 1. : 0.) * gGore * vAo * (.30*pow(max(dot(normal, normalize(vd+sun)),0.), 70.) * (.4+1.2*f0) + .04*rim); } // blood is wet
       ${scan ? `if(uScan<1.){ float line=mix(-.82,.24,uScan)-vRest.y; vec3 cell=abs(fract(vRest*26.)-.5); if(line<0. && (line<-.16 || max(cell.x,max(cell.y,cell.z))<.44)) discard;
         vec3 hot=vec3(.10,.85,1.); outgoingLight=line<0.?hot*1.1:mix(outgoingLight,hot*1.5+.35,exp(-line*22.)); }` : ''}
       #include <opaque_fragment>`);

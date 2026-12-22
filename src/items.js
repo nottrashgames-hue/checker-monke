@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { KINDS, DEBRIS } from './physics.js';
 import { createMenu, ITEMS as MENU, step } from './spawnmenu.js';
 import { createRagdolls } from './ragdoll.js';
+import { createGore } from './gore.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, UP = new V3(0, 1, 0);
 
 /* ---------- modelling helpers: everything is merged into one coloured mesh per kind ---------- */
@@ -63,8 +64,9 @@ function barrelGeo() {
   b.geo(cyl(.016, .016, .012, 14), [.05, .257, .035], '#3b2210'); return b.done();
 }
 // the gun is sculpted by tools/sculpt.mjs
-export async function loadGun() {
-  const [meta, buf] = await Promise.all([fetch('assets/gun.json?v=8').then(r => r.json()), fetch('assets/gun.bin?v=8').then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+export async function loadSculpts(names) { return Object.fromEntries(await Promise.all(names.map(async n => [n, await loadSculpt(n)]))); }
+async function loadSculpt(name) {
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=9`).then(r => r.json()), fetch(`assets/${name}.bin?v=9`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
@@ -103,7 +105,7 @@ function woodTexture() {
 
 /* ---------- everything on screen ---------- */
 const APPEAR = .55; // seconds a spawned thing takes to materialise
-export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo, avatar, U, palette }) {
+export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpts, avatar, U, palette }) {
   const map = woodTexture(), refl = new THREE.Group(); refl.matrixAutoUpdate = false; refl.matrix.copy(reflMatrix); scene.add(refl);
   const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true }), fadeMat = new THREE.MeshLambertMaterial({ map, vertexColors: true, transparent: true });
   // spawned things are printed from the bottom up behind a bright scan line
@@ -119,7 +121,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
     const I = new THREE.InstancedMesh(geo, m, n); I.count = 0; I.frustumCulled = false; I.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(I);
     const rm = Object.assign(m.clone(), stencil); if (m === solid) appears(rm); else if (m === gunMat) gunMaterial(rm); else if (fade) fades(rm); const R = new THREE.InstancedMesh(geo, rm, 1); R.instanceMatrix = I.instanceMatrix; R.count = 0; R.frustumCulled = false; R.renderOrder = m.transparent ? 12.5 : 12; refl.add(R); return { I, R, fade: geo.attributes.aFade };
   };
-  const geos = { crate: crateGeo(), chair: chairGeo(), barrel: barrelGeo(), gun: gunGeo };
+  const geos = { crate: crateGeo(), chair: chairGeo(), barrel: barrelGeo(), gun: sculpts.gun };
   const B = {}; for (const k in geos) B[k] = k === 'gun' ? batch(geos[k], gunMat, 1) : batch(geos[k], solid, 32, true); for (const k in DEBRIS) B[k] = batch(debrisGeo(k), fadeMat, 120, true);
   const hc = document.createElement('canvas'); hc.width = hc.height = 64; const hx = hc.getContext('2d'), hg = hx.createRadialGradient(32, 32, 4, 32, 32, 32); hg.addColorStop(0, 'rgba(6,20,8,.72)'); hg.addColorStop(.45, 'rgba(6,20,8,.5)'); hg.addColorStop(1, 'rgba(6,20,8,0)'); hx.fillStyle = hg; hx.fillRect(0, 0, 64, 64);
   const shadows = batch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(hc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 72, true); fades(shadows.I.material); shadows.I.renderOrder = 1; shadows.R.renderOrder = 12.1;
@@ -158,6 +160,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
   const home = { pos: new V3(-.005, .505, 0).applyQuaternion(sq).add(sp), q: sq.clone().multiply(new Q().setFromAxisAngle(UP, Math.PI / 2)) };
 
   const dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR }); geos.doll = dolls.ghost;
+  const gore = createGore(scene, { refl, stencil, batch, flesh: gunMat, sculpts });
   const menuUi = createMenu(geos, mat, { doll: dolls.mini() }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
   /* aim preview */
   const holo = { uT: { value: 0 } }, shine = (vs, fs, side) => new THREE.ShaderMaterial({ uniforms: holo, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side, vertexShader: `varying vec3 vL,vN,vV; void main(){vL=position;vec4 e=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vV=-e.xyz;${vs}gl_Position=projectionMatrix*e;}`, fragmentShader: `uniform float uT; varying vec3 vL,vN,vV; void main(){${fs}\n#include <colorspace_fragment>\n}` });
@@ -166,7 +169,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
 
   const m4 = new M4(), one = new V3(1, 1, 1), t1 = new V3(), t2 = new V3(), dir = new V3(); let gun = null, lost = 0, T = 0, charge = 0;
   const api = {
-    sel: 0, open: false, menu, home, live, APPEAR, onSelect: null, get gun() { return gun; },
+    sel: 0, open: false, menu, home, live, APPEAR, gore, onSelect: null, get gun() { return gun; },
     reset() { physics.reset(); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); api.open = false; live.length = 0; },
     side() { return physics.holds.findIndex(h => h?.prop === gun); }, // which hand has the gun, or -1
     select(i) { i = (i + MENU.length) % MENU.length; if (i === api.sel) return; api.sel = i; api.onSelect?.(); },
@@ -179,7 +182,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
     },
     fire(head) { const t = api.target(head); charge = 1;
       gun.body.applyImpulseAtPoint(t2.set(0, .5, 1).applyQuaternion(gun.q).multiplyScalar(.16), t.from, true); // a little kick
-      if (t.kind === 'clear') { let n = 0; for (const p of physics.things) if (!physics.isHeld(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }); physics.clear(); return 'clear'; }
+      if (t.kind === 'clear') { let n = 0; for (const p of physics.things) if (!physics.isHeld(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }); gore.clean(); physics.clear(); return 'clear'; }
       const p = physics.spawn(t.kind, t.pos, t.q); p.fresh = true; effect(t.from, t.pos, KINDS[t.kind].bottom); return t.kind; },
     // the free hand can poke a menu row
     poke(tip) { const i = menuUi.poke(tip); if (i < 0) return false; if (i === api.sel) api.onSelect?.(); else api.select(i); return true; },
@@ -189,7 +192,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
       const place = (k, pos, q, size, fade) => { const b = B[k], i = n[k]++; if (i >= b.I.instanceMatrix.count) return; b.I.setMatrixAt(i, m4.compose(pos, q, one.setScalar(size))); if (b.fade) b.fade.setX(i, fade); };
       const shade = (p, r, y, fade = 1) => { if (sh >= 72) return; const h = Math.max(0, p.y - y), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, .004 + sh * .00002, p.z), t0, one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
       for (const p of physics.props) { if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); shade(p.pos, { crate: .74, chair: .66, barrel: .66, gun: .24 }[p.kind], p.K.bottom, a); }
-      runFx(dt, head); dolls.update(physics);
+      runFx(dt, head); dolls.update(physics); gore.update(dt, physics);
       for (const x of physics.debris) place(x.kind, x.pos, x.q, 1, x.fade);
       for (const k in B) { const b = B[k]; b.I.count = b.R.count = Math.min(n[k], b.I.instanceMatrix.count); b.I.instanceMatrix.needsUpdate = true; if (b.fade) b.fade.needsUpdate = true; }
       shadows.I.count = shadows.R.count = sh; shadows.I.instanceMatrix.needsUpdate = shadows.fade.needsUpdate = true;

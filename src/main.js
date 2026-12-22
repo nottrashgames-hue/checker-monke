@@ -4,7 +4,7 @@ import { createAvatar, PALM } from './avatar.js';
 import { Locomotion, BODY_H } from './locomotion.js';
 import { createWorld } from './world.js';
 import { createPhysics } from './physics.js';
-import { createItems, loadGun } from './items.js';
+import { createItems, loadSculpts } from './items.js';
 import * as sfx from './audio.js';
 
 const V3 = THREE.Vector3, $ = id => document.getElementById(id), Y = new V3(0, 1, 0);
@@ -23,7 +23,7 @@ const PALETTE = [ // fur, tips, skin
 ];
 const U = {
   uFurTex: { value: furTexture() }, uNoise: { value: noiseTexture() }, uTime: { value: 0 }, uCenter: { value: new V3() }, uShadow: { value: [] },
-  uFur: { value: new THREE.Color() }, uTip: { value: new THREE.Color() }, uSkin: { value: new THREE.Color() },
+  uBlood: { value: new THREE.Vector2() }, uFur: { value: new THREE.Color() }, uTip: { value: new THREE.Color() }, uSkin: { value: new THREE.Color() },
 };
 // colour is a palette index, or -1 for one mixed on the computer; rgb is 0-9 per channel
 let colour = 0, rgb = [0, 0, 0], channel = 0, world = null;
@@ -45,8 +45,8 @@ world.computer.onKey = ([what, n], side) => {
   if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics, gunGeo] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadGun()]);
-const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, gunGeo, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
+const [avatar, physics, sculpts] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'ball', 'shaft', 'hole', 'vertebra'])]);
+const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
 /* ---------- shared player state (rig-local) ---------- */
@@ -65,6 +65,8 @@ loco.held = physics.holds; loco.onPress = (i, p, at, gap, dt) => physics.press(p
 const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14);
 physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
 physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel'); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
+// pulling ragdolls apart: wet noises, a rumble that grows as you strain, and it gets on your hands
+physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what, loud(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, what === 'stretch' ? .5 : 1, what === 'stretch' ? 30 : 110); U.uBlood.value.setComponent(i, 1); } };
 physics.onRelease = (H, i) => { hand[i].grip = false; buzz(i, .12, 15); };
 const basis = new THREE.Matrix4(), bx = new V3(), by = new V3(), bz = new V3();
 const handQuat = (fwd, up, out) => { bz.copy(fwd).normalize().negate(); by.copy(up).addScaledVector(bz, -up.dot(bz)).normalize(); bx.crossVectors(by, bz); return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz)); };
@@ -172,7 +174,7 @@ function simulate(dt) {
   physics.holds.forEach((G, i) => { if (!G) return; const H = hand[i], g = G.prop === items.gun; H.palm.copy(G.anchor); physics.handQuat(i, H.q); H.fwd.set(0, 0, -1).applyQuaternion(H.q); H.up.set(0, 1, 0).applyQuaternion(H.q); H.curl = g ? [.35 + H.want[0] * .5, .85, .5] : [.42, .42, .35]; });
   avatar.update(dt, headW, headQW, hand, loco.vel);
 }
-const away = new V3(0, 99, 0);
+const away = new V3(0, 99, 0); let strain = 0;
 let last = 0, manual = false, acc = [], quiet = 0;
 function frame(now, xf) {
   if (manual && !xf) return; const raw = Math.min(.1, (now - last) / 1000 || .011); last = now; tick(raw, xf);
@@ -188,6 +190,8 @@ function tick(raw, xf) {
   avatar.refl.root.visible = world.inFront(headW) > 0; world.follow(headW);
   if (!vr) placeCamera(raw);
   if (vr) { world.computer.poke(avatar.tips.map((t, i) => physics.holds[i] ? away : t)); const g = gunHand(); if (g >= 0 && !physics.holds[1 - g] && items.poke(avatar.tips[1 - g])) buzz(1 - g, .5, 22); } else if (mode === 'desktop') world.computer.hover(aimKey());
+  if (physics.pull > .02 && (strain -= raw) < 0) { strain = .05; for (const i of [0, 1]) buzz(i, .12 + physics.pull * .5, 40); }
+  for (const k of ['x', 'y']) U.uBlood.value[k] = Math.max(0, U.uBlood.value[k] - raw / 60); // wears off in a minute
   world.computer.update(raw); items.update(raw, headW);
   renderer.render(scene, camera);
 }

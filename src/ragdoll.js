@@ -5,7 +5,7 @@ const V3 = THREE.Vector3, Q = THREE.Quaternion, PER = 14;
 
 export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appear }) {
   const pool = [], one = new V3(1, 1, 1), qs = DOLL.parts.map(() => new Q()), inv = DOLL.parts.map(d => d.r0.clone().invert()), t = new V3(), q1 = new Q(), q2 = new Q(), NECK = new V3(...avatar.rig.neck), BELLY = new V3(0, -.36, .07);
-  const looks = (fur, tip, skin) => ({ ...U, uFur: { value: new THREE.Color(fur) }, uTip: { value: new THREE.Color(tip) }, uSkin: { value: new THREE.Color(skin) }, uScan: { value: 1 } });
+  const looks = (fur, tip, skin) => ({ ...U, uFur: { value: new THREE.Color(fur) }, uTip: { value: new THREE.Color(tip) }, uSkin: { value: new THREE.Color(skin) }, uScan: { value: 1 }, uTear: { value: new Array(7).fill(0) } });
   const slot = () => {
     const u = looks('#fff', '#fff', '#fff'), gaze = { uGaze: { value: new THREE.Vector2(.18, .22) } }, skel = avatar.makeSkeleton(), real = avatar.instance(null, skel, u, gaze, true), mirror = avatar.instance(stencil, skel, u, gaze, true);
     real.root.visible = mirror.root.visible = false; scene.add(real.root); refl.add(mirror.root); const s = { u, skel, real, mirror, doll: null }; pool.push(s); return s;
@@ -13,16 +13,16 @@ export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appea
   for (let i = 0; i < 4; i++) slot(); let next = Math.floor(Math.random() * palette.length);
   // where a point of the rest pose has gone, carried by part i
   const at = (P, i, x, out) => out.copy(x).sub(DOLL.parts[i].c).applyQuaternion(qs[i]).add(P[i].pos);
-  function pose(s, P) {
+  function pose(s, P, joints) {
     P.forEach((p, i) => qs[i].copy(p.q).multiply(inv[i])); const set = (i, p, q) => s.skel.bones[i].matrixWorld.compose(p, q, one);
     const neck = at(P, 0, NECK, new V3()); set(0, neck, qs[0]); set(1, at(P, 0, BELLY, t), qs[0]);
     for (const x of [s.real, s.mirror]) { x.head.matrix.compose(at(P, 1, t.set(0, 0, 0), new V3()), qs[1], one); x.head.matrixWorldNeedsUpdate = true; }
     avatar.arms.forEach((a, k) => {
-      const b = 2 + k * PER, j = 2 + k * 3, Du = qs[j], Df = qs[j + 1], Dh = qs[j + 2], S = at(P, 0, a.S, new V3()), E = at(P, j, a.E, new V3()).lerp(at(P, j + 1, a.E, t), .5), W = at(P, j + 1, a.W, new V3());
+      const b = 2 + k * PER, j = 2 + k * 3, Du = qs[j], Df = qs[j + 1], Dh = qs[j + 2], off = i => joints[1 + k * 3 + i].state !== 'whole', S = at(P, off(0) ? j : 0, a.S, new V3()), E = off(1) ? at(P, j + 1, a.E, new V3()) : at(P, j, a.E, new V3()).lerp(at(P, j + 1, a.E, t), .5), W = at(P, j + 1, a.W, new V3());
       set(b, S, Du); set(b + 1, E, Df); set(b + 11, E, q2.copy(Du).slerp(Df, .5));
-      q1.copy(Df).invert().multiply(Dh); let tw = 2 * Math.atan2(q1.x * a.d.x + q1.y * a.d.y + q1.z * a.d.z, q1.w); tw = Math.atan2(Math.sin(tw), Math.cos(tw)); // the wrist's roll, spread down the forearm
+      q1.copy(Df).invert().multiply(Dh); let tw = 2 * Math.atan2(q1.x * a.d.x + q1.y * a.d.y + q1.z * a.d.z, q1.w); tw = off(2) ? 0 : Math.atan2(Math.sin(tw), Math.cos(tw)); // the wrist's roll, spread down the forearm
       for (const i of [1, 2]) set(b + 1 + i, t.copy(E).lerp(W, i / 3), q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, tw * i / 3)));
-      q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, tw)); set(b + 12, W, q2); set(b + 13, W, q2.slerp(Dh, .5)); set(b + 4, W, Dh);
+      q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, tw)); set(b + 12, W, q2); set(b + 13, W, q2.slerp(Dh, .5)); if (off(2)) at(P, j + 2, a.W, W); set(b + 4, W, Dh);
       a.dig.forEach((g, i) => { // limp, half-closed fingers
         const A = g.a.clone().sub(a.W).applyQuaternion(Dh).add(W), D1 = Dh.clone().multiply(q1.setFromAxisAngle(g.axis, i < 2 ? .5 : .2)), B = g.b.clone().sub(g.a).applyQuaternion(D1).add(A); set(b + 5 + i * 2, A, D1); set(b + 6 + i * 2, B, q2.copy(D1).multiply(q1.setFromAxisAngle(g.axis, i < 2 ? .5 : .2)));
       });
@@ -37,8 +37,8 @@ export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appea
       const dolls = physics.props.filter(p => p.doll?.parts[0] === p).map(p => p.doll); for (const s of pool) if (s.doll && !dolls.includes(s.doll)) { s.doll = null; s.real.root.visible = s.mirror.root.visible = false; }
       for (const d of dolls) {
         let s = pool.find(x => x.doll === d);
-        if (!s) { s = pool.find(x => !x.doll) ?? slot(); s.doll = d; const c = palette[next++ % palette.length]; s.u.uFur.value.set(c[1]); s.u.uTip.value.set(c[2]); s.u.uSkin.value.set(c[3]); s.real.root.visible = s.mirror.root.visible = true; }
-        const a = Math.min(1, (physics.time - d.parts[0].born) / appear); s.u.uScan.value = a; for (const x of [s.real, s.mirror]) x.head.children.forEach((e, i) => e.visible = !i || a > .85); pose(s, d.parts);
+        if (!s) { s = pool.find(x => !x.doll) ?? slot(); s.doll = d; const c = palette[next++ % palette.length]; d.fur = c[1]; s.u.uFur.value.set(c[1]); s.u.uTip.value.set(c[2]); s.u.uSkin.value.set(c[3]); s.real.root.visible = s.mirror.root.visible = true; }
+        const a = Math.min(1, (physics.time - d.parts[0].born) / appear); s.u.uScan.value = a; for (const x of [s.real, s.mirror]) x.head.children.forEach((e, i) => e.visible = !i || a > .85); d.joints.forEach((j, i) => s.u.uTear.value[i] = j.tear); pose(s, d.parts, d.joints);
       }
     },
   };
