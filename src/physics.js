@@ -2,19 +2,22 @@
 import RAPIER from 'rapier';
 import { Vector3 as V3, Quaternion as Q } from 'three';
 
-const G = 9.8, MAX_PROPS = 24, MAX_DEBRIS = 72, REACH = .10, BREAK_GRIP = .75;
+const G = 9.8, MAX_PROPS = 24, MAX_DEBRIS = 90, REACH = .10, BREAK_GRIP = .75;
 const ARM_FORCE = 320, ARM_TORQUE = 20;             // what one hand can do (N, Nm). This is the whole weight system: heavy things use it all up
 const LINGER = 10, FADE = 1.5;                      // seconds debris lies there, then seconds to fade
 const box = (hx, hy, hz, x = 0, y = 0, z = 0) => ({ t: 'box', h: [hx, hy, hz], p: [x, y, z] });
 export const KINDS = {
-  crate: { name: 'Crate', mass: 7, toughness: 4.7, smash: 5.6, bottom: .20, shapes: [box(.20, .20, .20)] },
-  chair: { name: 'Chair', mass: 4.5, bottom: .305, shapes: [box(.165, .017, .16), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => box(.017, .145, .017, x * .14, -.16, z * .135)), ...[-1, 1].map(x => box(.017, .165, .015, x * .14, .18, .14)), box(.13, .085, .010, 0, .245, .14)] },
-  barrel: { name: 'Barrel', mass: 28, bottom: .27, shapes: [{ t: 'cyl', h: [.185, .27, .185], p: [0, 0, 0] }] },
-  gun: { name: 'Spawn gun', mass: 1.2, bottom: .10, shapes: [box(.024, .034, .115, 0, .022, -.055), box(.017, .046, .021, 0, -.045, .032)] },
+  crate: { name: 'Crate', mass: 2, toughness: 4.7, smash: 5.6, bottom: .20, shapes: [box(.20, .20, .20)] },
+  chair: { name: 'Chair', mass: 1.2, toughness: 4.9, smash: 5.6, bottom: .305, shapes: [box(.165, .017, .16), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => box(.017, .145, .017, x * .14, -.16, z * .135)), ...[-1, 1].map(x => box(.017, .165, .015, x * .14, .18, .14)), box(.13, .085, .010, 0, .245, .14)] },
+  barrel: { name: 'Barrel', mass: 5, toughness: 5, smash: 5.6, bottom: .27, shapes: [{ t: 'cyl', h: [.185, .27, .185], p: [0, 0, 0] }] },
+  gun: { name: 'Spawn gun', mass: .6, bottom: .10, shapes: [box(.024, .034, .115, 0, .022, -.055), box(.017, .046, .021, 0, -.045, .032)] },
 };
-export const DEBRIS = { plank: [.18, .010, .055], splinter: [.10, .010, .055], batten: [.18, .018, .018] };
+export const DEBRIS = { plank: [.18, .010, .055], splinter: [.10, .010, .055], batten: [.18, .018, .018],
+  seat: [.082, .017, .16], leg: [.017, .145, .017], post: [.017, .165, .015], slat: [.13, .030, .009],
+  stave: [.029, .27, .010], shard: [.029, .13, .010], lid: [.070, .010, .137], hoop: [.180, .016, .180] };
+const THIN = 'hoop'; // rings get a flat disc to roll on
 const g = (member, filter) => (member << 16) | filter, STATIC = 1, PROP = 2, TORSO = 4, HELD = 8, BITS = 16;
-const GROUP = { fixed: g(STATIC, 0xffff), prop: g(PROP, 0xffff), held: g(HELD, STATIC | PROP | HELD | BITS), torso: g(TORSO, PROP), bits: g(BITS, STATIC | PROP | HELD | BITS) };
+const GROUP = { fixed: g(STATIC, 0xffff), prop: g(PROP, 0xffff), held: g(HELD, STATIC | PROP | HELD | BITS), torso: g(TORSO, PROP), bits: g(BITS, STATIC | PROP | HELD) }; // loose bits ignore each other: nobody can tell, and it is far cheaper
 
 export async function createPhysics(statics) { await RAPIER.init(); return new Physics(statics); }
 
@@ -121,15 +124,23 @@ class Physics {
 
   /* ---- breaking ---- */
   shatter(p, push = a.set(0, 0, 0)) {
-    if (p.dead) return; const { pos, q, vel, w } = p, P = pos.clone(), R = q.clone(), v = vel.clone().multiplyScalar(.45).addScaledVector(push, .18).clampLength(0, 5), W = w.clone().multiplyScalar(.4); this.remove(p); this.onBreak?.(P, v);
-    const flat = new Q(), half = Math.PI / 2, up = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+    if (p.dead) return; const { pos, q, vel, w } = p, P = pos.clone(), R = q.clone(), v = vel.clone().multiplyScalar(.45).addScaledVector(push, .18).clampLength(0, 5), W = w.clone().multiplyScalar(.4); this.remove(p); this.onBreak?.(P, v, p.kind);
+    const flat = new Q(), half = Math.PI / 2, up = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]], kind0 = p.kind;
     const add = (kind, at, rot) => {
       const o = new V3(...at), out = o.clone().applyQuaternion(R), wp = out.clone().add(P); wp.y = Math.max(.03, wp.y);
       const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(wp.x, wp.y, wp.z).setRotation(R.clone().multiply(rot)).setAngularDamping(.6)
         .setLinvel(v.x + out.x * (3 + Math.random() * 5), v.y + out.y * 4 + .6 + Math.random() * 1.1, v.z + out.z * (3 + Math.random() * 5)).setAngvel({ x: W.x + (Math.random() - .5) * 9, y: W.y + (Math.random() - .5) * 9, z: W.z + (Math.random() - .5) * 9 }));
-      this.world.createCollider(RAPIER.ColliderDesc.cuboid(...DEBRIS[kind]).setDensity(300).setFriction(.9).setRestitution(.12).setCollisionGroups(GROUP.bits), body);
+      this.world.createCollider((kind === THIN ? RAPIER.ColliderDesc.cylinder(DEBRIS[kind][1], DEBRIS[kind][0]) : RAPIER.ColliderDesc.cuboid(...DEBRIS[kind])).setDensity(300).setFriction(.9).setRestitution(.12).setCollisionGroups(GROUP.bits), body);
       this.debris.push({ kind, body, age: 0, down: 0, fade: 1, pos: wp, q: new Q(), seed: Math.random() });
     };
+    const yaw = t => new Q().setFromAxisAngle(new V3(0, 1, 0), t);
+    if (kind0 === 'chair') {
+      for (const x of [-1, 1]) { add('seat', [x * .083, 0, 0], yaw(0)); add('post', [x * .14, .18, .14], yaw(0)); for (const z of [-1, 1]) add('leg', [x * .14, -.16, z * .135], yaw(0)); }
+      for (const y of [.125, .20, .285]) add('slat', [0, y, .14], yaw(0));
+    } else if (kind0 === 'barrel') {
+      for (let i = 0; i < 9; i++) { const t = i / 9 * Math.PI * 2, at = y => [Math.sin(t) * .165, y, Math.cos(t) * .165]; if (i % 3) add('stave', at(0), yaw(t)); else add('shard', at(i % 2 ? .13 : -.13), yaw(t)); }
+      for (const y of [-.2, .2]) add('hoop', [0, y, 0], yaw(0)); for (const x of [-1, 1]) add('lid', [x * .070, .25, 0], yaw(0));
+    } else {
     // one whole board and one snapped half per face, then the corner posts
     up.forEach((n, k) => {
       flat.setFromUnitVectors(new V3(0, 1, 0), new V3(...n)); if (k & 1) flat.multiply(new Q().setFromAxisAngle(new V3(0, 1, 0), half));
@@ -137,8 +148,9 @@ class Physics {
       add('plank', at(0, -.07), flat.clone()); if (k < 5) add('splinter', at((k % 2 ? 1 : -1) * .07, .07), flat.clone());
     });
     for (const [x, z] of [[-1, -1], [1, 1], [-1, 1]]) add('batten', [x * .15, 0, z * .15], new Q().setFromAxisAngle(new V3(0, 0, 1), half));
+    }
     // too many bits lying about: the oldest go first
-    const live = this.debris.filter(x => x.down < LINGER); live.slice(0, Math.max(0, live.length - MAX_DEBRIS)).forEach(x => x.down = LINGER);
+    const live = this.debris.filter(x => x.down < LINGER); live.slice(0, Math.max(0, live.length - MAX_DEBRIS)).forEach(x => x.down = LINGER + FADE * .8);
   }
 
   /* ---- step ---- */
@@ -148,7 +160,7 @@ class Physics {
     const calm = p => { p.vel.copy(p.body.linvel()); p.w.copy(p.body.angvel()); if (p.vel.lengthSq() > 196) p.body.setLinvel(p.vel.setLength(14), true); if (p.w.lengthSq() > 900) p.body.setAngvel(p.w.setLength(30), true); };
     this.props.forEach(calm);
     this.holds.forEach((H, i) => { if (H) this.drive(H, targets[i].pos, targets[i].quat, dt, two ? .35 : 1); });
-    this.props.forEach(p => { calm(p); p.speed = p.vel.length(); }); // nothing ever moves faster than a hard throw, however it got squeezed
+    this.props.forEach(p => { calm(p); p.speed = p.vel.length(); (p.was ??= new V3()).copy(p.vel); }); // nothing ever moves faster than a hard throw, however it got squeezed
     if (head) { const y = Math.max(.24, head.y - .34), t = this.torso.translation(), to = { x: head.x, y, z: head.z }; if (Math.hypot(t.x - to.x, t.y - y, t.z - to.z) > .12) this.torso.setTranslation(to, true); this.torso.setNextKinematicTranslation(to); }
     this.world.timestep = dt; this.world.step();
 
@@ -163,9 +175,9 @@ class Physics {
         if (J > worst) { worst = J; by = o; }
         if (near && (this.fixed.has(o.handle) || other && n.y > .5 && !this.isHeld(other) && other.vel.lengthSq() < .5)) p.touch.push(n);
       });
-      const dv = worst / p.K.mass;
+      const dv = Math.max(worst / p.K.mass, a.copy(p.vel).sub(p.was).length()); // round things land softly on any one contact, so look at the jolt as well
       if (dv > .5 && p.quiet <= 0) { p.quiet = .09; this.onImpact?.(p, Math.min(1, dv / 5), by && this.fixed.has(by.handle)); }
-      if (p.K.toughness && (dv > p.K.toughness || p.speed > p.K.smash && dv > 1.2)) broken.push(p);
+      if (p.K.toughness && (dv > p.K.toughness || p.speed > p.K.smash && dv > 1)) broken.push(p);
     }
     broken.forEach(p => this.shatter(p));
 

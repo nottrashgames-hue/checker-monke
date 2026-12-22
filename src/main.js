@@ -4,7 +4,7 @@ import { createAvatar, PALM } from './avatar.js';
 import { Locomotion, BODY_H } from './locomotion.js';
 import { createWorld } from './world.js';
 import { createPhysics } from './physics.js';
-import { createItems } from './items.js';
+import { createItems, loadGun } from './items.js';
 import * as sfx from './audio.js';
 
 const V3 = THREE.Vector3, $ = id => document.getElementById(id), Y = new V3(0, 1, 0);
@@ -45,8 +45,8 @@ world.computer.onKey = ([what, n], side) => {
   if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes)]);
-const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand }); U.uShadow.value = avatar.shadow;
+const [avatar, physics, gunGeo] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadGun()]);
+const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, gunGeo }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
 /* ---------- shared player state (rig-local) ---------- */
@@ -64,7 +64,7 @@ loco.onLand = v => { if (mode !== 'menu') sfx.tap(2, Math.min(1, v / 8), 'ground
 loco.held = physics.holds; loco.onPress = (i, p, at, gap, dt) => physics.press(p, at, gap, dt); loco.onHit = (i, p, at, v) => physics.hit(p, at, v);
 const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14);
 physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
-physics.onBreak = pos => { sfx.crack(loud(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
+physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel'); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
 physics.onRelease = (H, i) => { hand[i].grip = false; buzz(i, .12, 15); };
 const basis = new THREE.Matrix4(), bx = new V3(), by = new V3(), bz = new V3();
 const handQuat = (fwd, up, out) => { bz.copy(fwd).normalize().negate(); by.copy(up).addScaledVector(bz, -up.dot(bz)).normalize(); bx.crossVectors(by, bz); return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz)); };

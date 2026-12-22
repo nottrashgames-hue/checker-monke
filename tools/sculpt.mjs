@@ -231,9 +231,56 @@ function build(name, field, lo, hi, h, targetTris, skinned) {
   console.log(name, 'raw tris', T.length / 3, '->', I.length / 3, 'verts', map.size, 'err', err.toFixed(4), 'outward', (good / (I.length / 3)).toFixed(3));
   return { ...out, index: I };
 }
-// usage: node tools/sculpt.mjs head|body   (independent, so `npm run sculpt` runs both at once)
+/* ---------- the spawn gun: one field per material, so the seams between them stay crisp ---------- */
+// same axes as in the game: muzzle towards -Z, grip below, origin inside the frame above the trigger
+const rbox = (x, y, z, c, h, r) => { const a = Math.abs(x - c[0]) - h[0] + r, b = Math.abs(y - c[1]) - h[1] + r, d = Math.abs(z - c[2]) - h[2] + r; return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(d, 0)) + Math.min(Math.max(a, b, d), 0) - r; };
+const AXY = .027; // height of the barrel axis
+const lathe = (x, y, z, pts, r) => { // a rounded profile spun around the barrel axis: pts = [z, radius]...
+  const R = Math.hypot(x, y - AXY); let d = 9; for (let i = 0; i + 1 < pts.length; i++) { const [z0, r0] = pts[i], [z1, r1] = pts[i + 1], t = clamp(((z - z0) * (z1 - z0) + (R - r0) * (r1 - r0)) / ((z1 - z0) ** 2 + (r1 - r0) ** 2), 0, 1); d = Math.min(d, Math.hypot(z - z0 - (z1 - z0) * t, R - r0 - (r1 - r0) * t)); } return d - r; };
+const disc = (x, y, z, z0, z1, r, e) => { const a = Math.hypot(x, y - AXY) - r + e, b = Math.abs(z - (z0 + z1) / 2) - (z1 - z0) / 2 + e; return Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0) - e; };
+const shellBase = (x, y, z) => cone(x * 1.12, y, z, [0, AXY, -.068], [0, .0265, .038], .0255, .0295); // one smooth teardrop
+const lowLine = (y, z) => y - .009 - .05 * z;
+const gunShell = (x, y, z) => smax(smax(shellBase(x, y, z), -lowLine(y, z), .004), -(z + .090), .005);
+function gunFrame(x, y, z) {
+  x = Math.abs(x); let d = Math.max(shellBase(x, y, z) + .0024, y - .045);
+  d = smin(d, rbox(x, y, z, [0, .002, -.020], [.0145, .0115, .056], .008), .010);
+  // grip: a smooth oval that leans back
+  const t = clamp((y + .088) / .090, 0, 1), cz = .0485 - .0215 * t, g = Math.max(y - .012, -.090 - y), ex = .0155 + .002 * Math.exp(-(((y + .040) / .026) ** 2)), ez = .0215 + .003 * sstep(.35, 0, t), k = Math.hypot(x / ex, (z - cz) / ez);
+  d = smin(d, smax((k - 1) * Math.min(ex, ez), g, .012), .014); d = smin(d, ell(x, y, z, [0, .008, .054], [.0125, .008, .015]), .012);
+  // trigger guard
+  const qz = Math.abs(z + .0165 + .10 * y) - .0165, qy = Math.abs(y + .0225) - .0100, loop = Math.abs(Math.hypot(Math.max(qz, 0), Math.max(qy, 0)) + Math.min(Math.max(qz, qy), 0) - .0085);
+  d = smin(d, Math.hypot(loop, Math.max(0, x - .0035)) - .0027, .004);
+  return Math.min(d, disc(x, y, z, -.136, -.080, .0195, .003)); // plain round barrel
+}
+const gunTrigger = (x, y, z) => smin(cone(x, y, z, [0, -.006, -.0085], [0, -.0165, -.0125], .0036, .0033), cone(x, y, z, [0, -.0165, -.0125], [0, -.0270, -.0180], .0033, .0028), .004);
+const BELL = Array.from({ length: 13 }, (_, i) => { const t = i / 12 * 2 - 1; return [-.144 + t * .0145, .0155 + .0070 * Math.sqrt(1 - .75 * t * t)]; });
+const gunMuzzle = (x, y, z) => lathe(x, y, z, BELL, .0045);
+const gunGlow = (x, y, z) => Math.min(ell(x, y, z, [0, AXY, -.150], [.0150, .0150, .0110]), cone(x, y, z, [0, .0500, -.044], [0, .0525, .010], .0085, .0085)); // the lens and the one light on top
+const GUN = [ // field, colour, gloss, glow, bounds, triangles
+  [gunShell, '#f3efe4', .75, 0, [[-.040, -.004, -.098], [.040, .062, .074]], 4000], [gunFrame, '#2b313a', .35, 0, [[-.031, -.096, -.140], [.031, .054, .080]], 4500],
+  [gunTrigger, '#aab4bf', 1, 0, [[-.006, -.034, -.026], [.006, .002, .000]], 300], [gunMuzzle, '#f3efe4', .75, 0, [[-.031, -.006, -.170], [.031, .060, -.120]], 2000], [gunGlow, '#3fe9ff', 0, 1, [[-.020, .008, -.166], [.020, .072, .022]], 1500],
+];
+const gunAll = (x, y, z) => { let d = 9; for (const g of GUN) if (!g[3]) d = Math.min(d, g[0](x, y, z)); return d; };
+function buildGun() {
+  const out = { p: [], n: [], ao: [], col: [], fx: [], index: [] }, hex = h => [1, 3, 5].map(i => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2);
+  for (const [f, colour, gloss, glow, [lo, hi], tris] of GUN) {
+    const h = .00105, { P, T } = mesh(f, lo, hi, h, false), nrm = new Float32Array(P.length * 3), C = hex(colour);
+    const snap = p => { for (let k = 0; k < 2; k++) { const n = grad(f, p, .0004), d = clamp(f(...p), -h * .5, h * .5); for (let c = 0; c < 3; c++) p[c] -= n[c] * d * .8; } return grad(f, p, .0004); };
+    P.forEach((p, i) => nrm.set(snap(p), i * 3)); const [idx] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(T), new Float32Array(P.flat()), 3, nrm, 3, [.25, .25, .25], null, tris * 3, .02, []), map = new Map(), base = out.p.length / 3;
+    for (const v of idx) { if (!map.has(v)) { map.set(v, base + map.size); const p = P[v], n = [...nrm.slice(v * 3, v * 3 + 3)]; out.p.push(...p); out.n.push(...n); out.col.push(...C); out.fx.push(gloss, glow); out.ao.push(glow ? 1 : gunAo(p, n)); } out.index.push(map.get(v)); }
+    console.log(' ', f.name, T.length / 3, '->', idx.length / 3);
+  }
+  return out;
+}
+function gunAo(p, n) {
+  const t = norm(Math.abs(n[1]) < .9 ? cross(n, [0, 1, 0]) : cross(n, [1, 0, 0])), b = cross(n, t); let o = 0, w = 0;
+  for (let i = 0; i < 16; i++) { const r = Math.sqrt((i + .5) / 16) * .92, a = i * 2.39996, c = Math.sqrt(1 - r * r), d = add(mul(n, c), add(mul(t, r * Math.cos(a)), mul(b, r * Math.sin(a)))); let vis = 1; for (const s of [.002, .005, .011, .022]) vis = Math.min(vis, clamp(gunAll(p[0] + d[0] * s, p[1] + d[1] * s, p[2] + d[2] * s) / (s * .55) + .12, 0, 1)); o += vis * c; w += c; }
+  return o / w;
+}
+
+// usage: node tools/sculpt.mjs head|body|gun   (independent, so `npm run sculpt` runs both at once)
 const part = process.argv[2], t0 = Date.now();
-const m = part === 'head'
+const m = part === 'gun' ? buildGun() : part === 'head'
   ? build('head', headField, [-.18, -.18, -.18], [.18, .23, .21], .004, 9000, false)
   : build('body', bodyField, [-.756, -.88, -.16], [.756, -.02, .25], .0042, 17000, true);
 
@@ -242,10 +289,11 @@ const push = (key, arr) => { const b = Buffer.from(arr.buffer, arr.byteOffset, a
 const i8 = a => Int8Array.from(a, v => Math.round(clamp(v, -1, 1) * 127));
 const u8 = a => Uint8Array.from(a, v => Math.round(clamp(v, 0, 1) * 255));
 push('position', new Float32Array(m.p)); push('normal', i8(m.n)); push('ao', u8(m.ao));
-push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn));
+
+if (part === 'gun') { push('color', u8(m.col.map(c => c ** (1 / 2.2)))); push('fx', u8(m.fx)); } else { push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn)); }
 push('index', new Uint16Array(m.index));
-if (m.si.length) { push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
-const meta = { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
+if (m.si?.length) { push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
+const meta = part === 'gun' ? { layout } : { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
 writeFileSync(`assets/${part}.bin`, Buffer.concat(chunks));
 writeFileSync(`assets/${part}.json`, JSON.stringify(meta));
 console.log(part, 'bytes', off, 'in', ((Date.now() - t0) / 1000).toFixed(1) + 's');
