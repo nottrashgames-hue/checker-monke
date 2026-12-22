@@ -116,13 +116,15 @@ let session = null;
 async function enterVR() {
   sfx.unlockAudio(); $('note').textContent = '';
   try {
-    session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+    session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
     session.addEventListener('end', () => { session = null; setMode('menu'); });
     session.addEventListener('visibilitychange', () => session?.visibilityState === 'visible' ? sfx.resumeAudio() : sfx.suspendAudio());
+    // some headsets cannot say where the floor is: head height is worked out from the head anyway
+    const floor = await session.requestReferenceSpace('local-floor').then(() => true, () => false); renderer.xr.setReferenceSpaceType(floor ? 'local-floor' : 'local');
+    xrSeen = [false, false]; xrFirst = true; setMode('vr'); // before the first headset frame, and never waiting on anything optional: that left people stuck in the menu scene
     await renderer.xr.setSession(session);
-    try { const r = session.supportedFrameRates; if (r?.length && session.updateTargetFrameRate) await session.updateTargetFrameRate([...r].filter(x => x <= 90).pop() ?? r[0]); } catch {}
-    xrSeen = [false, false]; xrFirst = true; setMode('vr');
-  } catch (e) { $('note').textContent = `VR did not start: ${e.message}`; }
+    try { const r = session.supportedFrameRates; if (r?.length && session.updateTargetFrameRate) session.updateTargetFrameRate([...r].filter(x => x <= 90).pop() ?? r[0]).catch(() => {}); } catch {}
+  } catch (e) { session?.end().catch(() => {}); session = null; setMode('menu'); $('note').textContent = `VR did not start: ${e.message}`; }
 }
 let xrFirst = false;
 

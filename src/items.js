@@ -66,7 +66,7 @@ function barrelGeo() {
 // the gun is sculpted by tools/sculpt.mjs
 export async function loadSculpts(names) { return Object.fromEntries(await Promise.all(names.map(async n => [n, await loadSculpt(n)]))); }
 async function loadSculpt(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=9`).then(r => r.json()), fetch(`assets/${name}.bin?v=9`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=10`).then(r => r.json()), fetch(`assets/${name}.bin?v=10`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
