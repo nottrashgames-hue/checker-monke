@@ -1,0 +1,112 @@
+// Arm-swing locomotion. A JavaScript port of the algorithm in Another Axiom's
+// GorillaLocomotion (MIT, see THIRD_PARTY.md): hands stick to what they touch, the body moves by
+// however far the hand *would* have gone, and the averaged body velocity is kept on release.
+import { Vector3 as V3 } from 'three';
+const HAND_R = .05, HEAD_R = .15, BODY_R = .14, ARM = 1.0, UNSTICK = 1.0;
+const VEL_LIMIT = .4, MAX_JUMP = 6.5, JUMP_MULT = 1.1, SLIDE = .03, HISTORY = .1, G = 9.8;
+export const BODY_H = .625;
+
+const n0 = new V3(), pa = new V3(), pb = new V3();
+export class Locomotion {
+  constructor() {
+    this.pos = new V3(0, 0, 0);         // rig origin
+    this.vel = new V3(); this.boxes = []; this.hist = []; this.avg = new V3(); this.prev = new V3(); this.lastHead = new V3();
+    this.hands = [0, 1].map(() => ({ last: new V3(), touching: false, hit: null, n: new V3(0, 1, 0) }));
+    this.grounded = false; this.ready = false; this.onTap = null; this.onLand = null;
+  }
+  // signed distance + normal of the whole world: the infinite plane plus oriented boxes
+  sdf(p, n) {
+    let d = p.y; n.set(0, 1, 0); this.what = 'ground';
+    for (const b of this.boxes) {
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw), X = p.x - b.c.x, Z = p.z - b.c.z;
+      const lx = X * c - Z * s, lz = X * s + Z * c, ly = p.y - b.c.y;
+      const qx = Math.abs(lx) - b.h.x, qy = Math.abs(ly) - b.h.y, qz = Math.abs(lz) - b.h.z;
+      const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0), out = Math.hypot(ox, oy, oz), e = out + Math.min(Math.max(qx, qy, qz), 0);
+      if (e < d) {
+        d = e; this.what = 'wood'; let nx, ny, nz;
+        if (out > 1e-9) { nx = ox * Math.sign(lx); ny = oy * Math.sign(ly); nz = oz * Math.sign(lz); }
+        else { nx = ny = nz = 0; if (qx > qy && qx > qz) nx = Math.sign(lx) || 1; else if (qy > qz) ny = Math.sign(ly) || 1; else nz = Math.sign(lz) || 1; }
+        n.set(nx * c + nz * s, ny, -nx * s + nz * c).normalize();
+      }
+    }
+    return d;
+  }
+  // sweep a sphere; returns the resting centre, or null when the way is clear
+  sweep(start, r, move, out, nrm) {
+    const L = move.length(); out.copy(start); let t = 0;
+    for (let i = 0; i < 48; i++) {
+      const d = this.sdf(out, nrm) - r;
+      if (d < 5e-4) {
+        if (d < -1e-4) out.addScaledVector(nrm, -d);
+        if (move.dot(nrm) < 0) return true;
+        if (L < 1e-9) return false;
+        t += .004;                          // already touching but leaving: step off
+      } else t += d;
+      if (t >= L) { out.copy(start).add(move); const e = this.sdf(out, nrm) - r; if (e < 0) { out.addScaledVector(nrm, -e); return true; } return false; }
+      out.copy(start).addScaledVector(move, t / L);
+    }
+    return false;
+  }
+  sweepSlide(start, r, move, out, slip) {
+    const n = new V3(); if (!this.sweep(start, r, move, out, n)) return null;
+    const what = this.what, rest = pa.copy(start).add(move).sub(out); rest.addScaledVector(n, -rest.dot(n)).multiplyScalar(slip);
+    const first = pb.copy(out).clone(); this.sweep(first, r, rest, out, n0); return { n, what };
+  }
+  reach(head, h) { const d = h.clone().sub(head), l = d.length(); return l < ARM ? h : head.clone().addScaledVector(d, ARM / l); }
+  reset(headL, handsL, toWorld) { this.vel.set(0, 0, 0); this.hist.length = 0; this.avg.set(0, 0, 0); this.prev.copy(this.pos); this.lastHead.copy(toWorld(headL)); handsL.forEach((h, i) => { this.hands[i].last.copy(toWorld(h)); this.hands[i].touching = false; }); this.ready = true; }
+  turned(yaw) { const a = new V3(0, 1, 0); this.vel.applyAxisAngle(a, yaw); for (const h of this.hist) h.v.applyAxisAngle(a, yaw); }
+  // call after moving the rig by hand (turning, teleporting) so it does not count as speed
+  rebase(headL, handsL, toWorld) { this.prev.copy(this.pos); this.lastHead.copy(toWorld(headL)); }
+
+  step(dt, headL, handsL, toWorld) {
+    if (!this.ready) this.reset(headL, handsL, toWorld);
+    const { pos, vel, hands } = this;
+    /* rigidbody: gravity, then keep the head and torso out of the world */
+    vel.y -= G * dt; const vyIn = vel.y; pos.addScaledVector(vel, dt);
+    const was = this.grounded; this.grounded = false; const nn = new V3();
+    for (const [dy, r] of [[0, HEAD_R], [-.25, BODY_R], [-(BODY_H - BODY_R), BODY_R]]) {
+      const p = toWorld(headL); p.y += dy; const d = this.sdf(p, nn) - r;
+      if (d < 0) { pos.addScaledVector(nn, -d); const v = vel.dot(nn); if (v < 0) vel.addScaledVector(nn, -v); if (nn.y > .7) this.grounded = true; }
+    }
+    if (this.grounded) { // belly drags on the grass
+      const s = Math.hypot(vel.x, vel.z), k = s > 1e-5 ? Math.max(0, s - 5.5 * dt) / s : 0; vel.x *= k; vel.z *= k;
+      if (!was && vyIn < -1.5) this.onLand?.(-vyIn);
+    }
+    /* hands */
+    const cur = i => { const h = toWorld(headL); return this.reach(h, toWorld(handsL[i])); };
+    const fin = new V3(), move = new V3(), g = -2 * G * dt * dt, col = [false, false], push = [new V3(), new V3()], slam = Math.hypot(vel.x, vel.y, vel.z);
+    for (let i = 0; i < 2; i++) {
+      const c = cur(i), h = hands[i]; move.copy(c).sub(h.last); move.y += g;
+      const hit = this.sweepSlide(h.last, HAND_R, move, fin, .001);
+      if (hit) {
+        push[i].copy(h.touching ? h.last : fin).sub(c); col[i] = true; h.n.copy(hit.n);
+        if (!h.touching) this.onTap?.(i, Math.min(1, (move.length() / Math.max(dt, .004)) / 4 + slam * .05), hit.what);
+        vel.set(0, 0, 0);
+      }
+    }
+    const both = (col[0] || hands[0].touching) && (col[1] || hands[1].touching);
+    const mv = push[0].add(push[1]); if (both) mv.multiplyScalar(.5);
+    // the head must not be dragged through anything
+    move.copy(toWorld(headL)).add(mv).sub(this.lastHead);
+    if (this.sweepSlide(this.lastHead, HEAD_R * .98, move, fin, 1)) mv.copy(fin).sub(toWorld(headL));
+    pos.add(mv);
+    const head = toWorld(headL); this.lastHead.copy(head);
+    // torso on the floor again after the push, so pressing down lifts you and pulling up never sinks you
+    if (head.y < BODY_H) { pos.y += BODY_H - head.y; this.lastHead.y = BODY_H; }
+    for (let i = 0; i < 2; i++) {
+      const c = cur(i), h = hands[i]; move.copy(c).sub(h.last);
+      const hit = this.sweepSlide(h.last, HAND_R, move, fin, both ? SLIDE : .001);
+      if (hit) { h.last.copy(fin); col[i] = true; h.n.copy(hit.n); } else h.last.copy(c);
+    }
+    /* averaged velocity -> launch. Time based, so 72 / 90 / 120 Hz headsets all jump the same */
+    this.hist.push({ v: pos.clone().sub(this.prev).divideScalar(dt), dt }); this.prev.copy(pos);
+    let T = this.hist.reduce((s, h) => s + h.dt, 0); while (this.hist.length > 1 && T - this.hist[0].dt > HISTORY) T -= this.hist.shift().dt;
+    this.avg.set(0, 0, 0); for (const h of this.hist) this.avg.addScaledVector(h.v, h.dt / Math.max(T, HISTORY));
+    if (col[0] || col[1]) { const s = this.avg.length(); if (s > VEL_LIMIT) vel.copy(this.avg).multiplyScalar(Math.min(JUMP_MULT, MAX_JUMP / s)); }
+    for (let i = 0; i < 2; i++) {
+      const c = cur(i), h = hands[i];
+      if (col[i] && c.distanceTo(h.last) > UNSTICK && this.sdf(c, nn) > HAND_R) { h.last.copy(c); col[i] = false; }
+      h.touching = col[i];
+    }
+  }
+}

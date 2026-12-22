@@ -1,0 +1,214 @@
+import * as THREE from 'three';
+const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4;
+const TYPES = { Float32Array, Int8Array, Uint8Array, Uint16Array };
+const PER = 14; // bones per arm: upper, fore, twist x2, hand, 4 digits x 2 joints, elbow helper
+export const PALM = .055; // wrist -> palm centre
+
+async function loadPart(name) {
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json`).then(r => r.json()), fetch(`assets/${name}.bin`).then(r => r.arrayBuffer())]);
+  const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
+  const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
+  put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
+  g.setIndex(new THREE.BufferAttribute(get('index'), 1));
+  return { g, meta };
+}
+
+/* Fur is shaded from the sculpt's rest position, so the face mask, mouth and belly patch are
+   exact curves in the shader and stay razor sharp at any distance. */
+const maskGLSL = `
+float sEll(vec2 p, vec2 c, vec2 r){ p=(p-c)/r; float k=length(p); return (k-1.)*min(r.x,r.y); }
+float sMin(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }`;
+const headMask = `
+  vec3 r = vRest; float ax = abs(r.x);
+  float skin = sEll(vec2(ax,r.y), vec2(.041,.020), vec2(.047,.046));
+  skin = sMin(skin, sEll(vec2(ax,r.y), vec2(0.,-.060), vec2(.082,.054)), .03);
+  skin = max(skin, r.z + .018);
+  float ear = max(.1215 - ax, sEll(r.zy, vec2(.047,.022), vec2(.031,.037)));
+  skin = min(skin, ear);
+  float mouthY = -.0735 + 3.2*ax*ax;
+  float ink = (1.-smoothstep(.0012,.0034, abs(r.y-mouthY))) * (1.-smoothstep(.050,.056,ax)) * step(r.z,-.05);
+  ink = max(ink, (1.-smoothstep(.75,1.15,length((vec2(ax,r.y)-vec2(.0115,-.0355))/vec2(.0062,.0048)))) * step(r.z,-.1));
+  float ring = 1.-smoothstep(.030,.043, length(vec2(ax,r.y)-vec2(.0425,.016)));
+  float shade = 1. - .45*ring*step(r.z,-.03);`;
+const bodyMask = `
+  vec3 r = vRest;
+  vec2 bq = abs(vec2(r.x, r.y+.405))/vec2(.083,.150);
+  float skin = (pow(pow(bq.x,2.6)+pow(bq.y,2.6),1./2.6)-1.)*.08;
+  skin = max(skin, r.z-.05);
+  skin = min(skin, -vPalm);
+  float ink = 0., shade = 1.;`;
+
+export function furMaterial(head, U, stencil) {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, ...stencil });
+  m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, U);
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+      attribute float ao; attribute float palm; attribute vec3 furPos; attribute vec3 furNormal;
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal;`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn;
+      uniform sampler2D uFurTex, uNoise; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
+      float gFuzz;`)
+      .replace('#include <color_fragment>', `
+      vec3 w = abs(vFn); w = w*w*w; w /= w.x+w.y+w.z;
+      float f = texture2D(uFurTex, vFp.zy*3.6).r*w.x + texture2D(uFurTex, vFp.xz*3.6).r*w.y + texture2D(uFurTex, vFp.xy*3.6).r*w.z;
+      float blot = texture2D(uNoise, vFp.xy*1.7+vFp.z*.9).r;
+      ${head ? headMask : bodyMask}
+      float sk = 1.-smoothstep(-.0015,.0015, skin + (f-.45)*.012);
+      vec3 fur = mix(uFur, uTip, smoothstep(.30,.72,f)) * (.80+.45*blot);
+      vec3 hide = uSkin * (.70+.42*f) * (.86+.28*blot) * shade;
+      vec3 c = mix(fur, hide, sk);
+      c = mix(c, vec3(.018,.014,.016), ink*.94);
+      float a = mix(.30,1.,vAo); c *= mix(vec3(a*a), vec3(1.), a) ;
+      diffuseColor.rgb = c; gFuzz = (1.-sk*.6)*(.55+.9*f);`)
+      .replace('#include <opaque_fragment>', `
+      float rim = pow(1.-clamp(dot(normalize(vViewPosition), normal),0.,1.), 3.);
+      outgoingLight += uTip * rim * gFuzz * .34 * vAo;
+      #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'fur' + head;
+  return m;
+}
+
+const eyeMaterial = (U, stencil) => new THREE.ShaderMaterial({
+  uniforms: U, ...stencil,
+  vertexShader: `varying vec3 p; varying vec3 vN; void main(){ p=normalize(position); vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `varying vec3 p; varying vec3 vN; uniform vec2 uGaze;
+  void main(){ vec3 d=normalize(p); vec3 g=normalize(vec3(uGaze,-1.));
+    float a=acos(clamp(dot(d,g),-1.,1.)); float w=clamp(length(fwidth(d))*.6,.01,.16);
+    vec3 c=vec3(.93,.92,.89)*(.66+.34*clamp(vN.y*.6+.62,0.,1.)); c*=1.-.35*smoothstep(.95,1.35,acos(clamp(-d.z,-1.,1.)));
+    float pu=1.-smoothstep(.60-w,.60+w,a); c=mix(c,vec3(.012,.011,.014)+.05*smoothstep(-.1,-.5,d.y-g.y)*vec3(.6,.5,.4),pu);
+    float h=1.-smoothstep(.16-w,.16+w,acos(clamp(dot(d,normalize(vec3(uGaze*.6+vec2(-.27,.30),-1.))),-1.,1.)));
+    float h2=1.-smoothstep(.08-w,.08+w,acos(clamp(dot(d,normalize(vec3(uGaze*.6+vec2(.24,-.24),-1.))),-1.,1.)));
+    c=mix(c,vec3(1.),max(h,h2*.55)); gl_FragColor=vec4(c,1.);
+    #include <colorspace_fragment>
+  }`,
+});
+
+export async function createAvatar(U, reflStencil) {
+  const [head, body] = await Promise.all([loadPart('head'), loadPart('body')]);
+  const rig = body.meta.rig, v = a => new V3(...a), mir = (a, s) => new V3(a[0] * s, a[1], a[2]);
+  const gazeU = { uGaze: { value: new THREE.Vector2() } };
+
+  /* rest pose, per side */
+  const NECK = v(rig.neck), BELLY = new V3(0, -.36, .07);
+  const arms = [1, -1].map(s => ({
+    s, S: mir(rig.shoulder, s), E: mir(rig.elbow, s), W: mir(rig.wrist, s), d: mir(rig.armDir, s),
+    F: mir(rig.armDir, s), U: mir(rig.thumbDir, s), N: mir(rig.palmDir, s),
+    dig: rig.fingers.map((f, i) => {
+      const a = mir(f.a, s), b = mir(f.b, s), c = mir(f.c, s), n = mir(rig.palmDir, s), u = mir(rig.thumbDir, s);
+      const dir = b.clone().sub(a).normalize();
+      // hinge that closes the digit onto the palm; the thumb folds across it
+      const to = i < 3 ? n : n.clone().multiplyScalar(.75).addScaledVector(u, -.75);
+      return { a, b, axis: dir.clone().cross(to).normalize() };
+    }),
+    rest: null, curl: [.2, .2, .2, .2],
+  }));
+  const pivots = [NECK, BELLY];
+  for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E); }
+  const bones = pivots.map(() => new THREE.Bone());
+  const skeleton = new THREE.Skeleton(bones, pivots.map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
+
+  function instance(stencil) {
+    const root = new THREE.Group(), hg = new THREE.Group(); hg.matrixAutoUpdate = false;
+    const bm = new THREE.SkinnedMesh(body.g, furMaterial(false, U, stencil));
+    bm.bindMode = 'detached'; bm.bind(skeleton, new M4()); bm.frustumCulled = false;
+    const hm = new THREE.Mesh(head.g, furMaterial(true, U, stencil)); hg.add(hm);
+    const lids = [];
+    for (const s of [1, -1]) {
+      const c = v(head.meta.eye.c); c.x *= s;
+      const e = new THREE.Mesh(new THREE.SphereGeometry(head.meta.eye.r, 28, 20), eyeMaterial(gazeU, stencil)); e.position.copy(c);
+      const lid = new THREE.Mesh(new THREE.SphereGeometry(head.meta.eye.r + .0014, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ ...stencil }));
+      lid.position.copy(c); hg.add(e, lid); lids.push(lid);
+    }
+    root.add(bm, hg); root.traverse(o => { o.frustumCulled = false; if (stencil) o.renderOrder = 12; });
+    return { root, head: hg, lids };
+  }
+  const real = instance(null), refl = instance(reflStencil);
+  refl.root.matrixAutoUpdate = false;
+
+  /* ---- posing ---- */
+  const mid = new V3(), tq = new Q(), t1 = new V3(), t2 = new V3(), t3 = new V3(), q1 = new Q(), q2 = new Q(), m1 = new M4(), m2 = new M4(), one = new V3(1, 1, 1);
+  const inv = new Q(), sway = new V3(), swayV = new V3(); let yaw = 0, blink = 2, gz = 0, first = true, T = 0;
+  const gazeT = new THREE.Vector2(), shadow = Array.from({ length: 10 }, () => new THREE.Vector4(0, -9, 0, .1));
+  const setBone = (i, p, q, d, s) => {
+    const m = bones[i].matrixWorld.compose(p, q, one);
+    if (d && Math.abs(s - 1) > 1e-3) { const k = s - 1; m2.set(1 + k * d.x * d.x, k * d.x * d.y, k * d.x * d.z, 0, k * d.x * d.y, 1 + k * d.y * d.y, k * d.y * d.z, 0, k * d.x * d.z, k * d.y * d.z, 1 + k * d.z * d.z, 0, 0, 0, 0, 1); m.multiply(m2); }
+  };
+
+  return {
+    real, refl, shadow, rig, arms, skeleton,
+    /* hands[side] = { palm, fwd, up, curl:[index,middle,ring,thumb] } in world space, side 0 = right */
+    update(dt, headPos, headQuat, hands, vel) {
+      T += dt;
+      // body yaw follows the head; near-vertical gazes use the head's up vector so the torso never spins
+      const f = t1.set(0, 0, -1).applyQuaternion(headQuat), u = t2.set(0, 1, 0).applyQuaternion(headQuat);
+      const k = Math.abs(f.y); if (k > .7) f.addScaledVector(u, (f.y > 0 ? -1 : 1) * (k - .7) * 4);
+      const ty = Math.atan2(-f.x, -f.z); let dy = Math.atan2(Math.sin(ty - yaw), Math.cos(ty - yaw));
+      if (first) { yaw = ty; first = false; } else { const dead = .12; if (Math.abs(dy) > dead) yaw += (dy - Math.sign(dy) * dead) * (1 - Math.exp(-14 * dt)); }
+      tq.setFromAxisAngle(t3.set(0, 1, 0), yaw);
+      // soft body sway: belly trails behind the motion
+      const lv = t3.copy(vel).applyQuaternion(inv.copy(tq).invert());
+      const n = Math.max(1, Math.ceil(dt / .012)), h = dt / n;
+      for (let i = 0; i < n; i++) { swayV.x += (-lv.z * .10 - sway.x) * 130 * h - swayV.x * 13 * h; swayV.z += (lv.x * .10 - sway.z) * 130 * h - swayV.z * 13 * h; sway.addScaledVector(swayV, h); }
+      sway.x = THREE.MathUtils.clamp(sway.x, -.4, .4); sway.z = THREE.MathUtils.clamp(sway.z, -.4, .4);
+      const neck = mid.copy(NECK).applyQuaternion(headQuat).add(headPos);
+      const breathe = Math.sin(T * 1.7) * .012;
+      tq.multiply(q1.setFromEuler(new THREE.Euler(sway.x * .45 + breathe, 0, sway.z * .45)));
+      setBone(0, neck, tq);
+      const at = (p, out) => out.copy(p).sub(NECK).applyQuaternion(tq).add(neck);
+      q2.copy(tq).multiply(q1.setFromEuler(new THREE.Euler(sway.x * .7 - breathe, 0, sway.z * .7)));
+      setBone(1, at(BELLY, new V3()), q2);
+
+      const si = [new V3(), new V3()];
+      arms.forEach((a, ai) => {
+        const H = hands[ai], b = 2 + ai * PER;
+        const F = H.fwd, U = t1.copy(H.up).addScaledVector(F, -H.up.dot(F)).normalize().clone(), N = new V3().crossVectors(U, F).multiplyScalar(a.s);
+        const Dh = new Q().setFromRotationMatrix(m1.makeBasis(F, U, N).multiply(a.restInv));
+        const S = at(a.S, new V3()), W = H.palm.clone().addScaledVector(F, -PALM);
+        const to = W.clone().sub(S); let D = to.length(); const dir = to.clone().divideScalar(D || 1);
+        // shoulders reach a little before the arm has to stretch
+        const reach = Math.max(0, D - .52) * .35, r2 = Math.min(reach, .05); S.addScaledVector(dir, r2); D -= r2;
+        const full = (rig.L1 + rig.L2) * .995, st = Math.max(1, D / full), l1 = rig.L1 * st, l2 = rig.L2 * st;
+        const pole = new V3(a.s * .75, -.35, .62).applyQuaternion(tq); pole.addScaledVector(N, -.25);
+        pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+        const c = THREE.MathUtils.clamp((l1 * l1 + D * D - l2 * l2) / (2 * l1 * D), -1, 1), s = Math.sqrt(1 - c * c);
+        const E = S.clone().addScaledVector(dir, l1 * c).addScaledVector(pole, l1 * s);
+        const du = E.clone().sub(S).normalize(), df = W.clone().sub(E).normalize();
+        inv.copy(tq).invert();
+        const Du = tq.clone().multiply(q1.setFromUnitVectors(a.d, t2.copy(du).applyQuaternion(inv)));
+        const Df = new Q().setFromUnitVectors(t2.copy(a.d).applyQuaternion(Du), df).multiply(Du);
+        // spread the wrist's roll down the forearm
+        q1.copy(Df).invert().multiply(Dh); const tw = 2 * Math.atan2(q1.x * a.d.x + q1.y * a.d.y + q1.z * a.d.z, q1.w);
+        const twist = Math.atan2(Math.sin(tw), Math.cos(tw));
+        setBone(b, S, Du, a.d, st); setBone(b + 1, E, Df, a.d, st); setBone(b + 13, E, q2.copy(Du).slerp(Df, .5), a.d, st);
+        for (const i of [1, 2]) setBone(b + 1 + i, t3.copy(E).lerp(W, i / 3), q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, twist * i / 3)), a.d, st);
+        setBone(b + 4, W, Dh);
+        a.dig.forEach((g, i) => {
+          a.curl[i] += (H.curl[i] - a.curl[i]) * (1 - Math.exp(-22 * dt));
+          const cu = a.curl[i], A = g.a.clone().sub(a.W).applyQuaternion(Dh).add(W);
+          const D1 = Dh.clone().multiply(q1.setFromAxisAngle(g.axis, cu * (i < 3 ? 1.45 : .85)));
+          const B = g.b.clone().sub(g.a).applyQuaternion(D1).add(A);
+          setBone(b + 5 + i * 2, A, D1);
+          setBone(b + 6 + i * 2, B, q2.copy(D1).multiply(q1.setFromAxisAngle(g.axis, cu * (i < 3 ? 1.6 : 1.0))));
+        });
+        shadow[3 + ai * 3].set(E.x, E.y, E.z, .075); shadow[4 + ai * 3].set((E.x + W.x) / 2, (E.y + W.y) / 2, (E.z + W.z) / 2, .075);
+        shadow[5 + ai * 3].set(H.palm.x, H.palm.y, H.palm.z, .085); si[ai].copy(S);
+      });
+      shadow[0].set(headPos.x, headPos.y, headPos.z, .15); at(new V3(0, -.27, .07), t1); shadow[1].set(t1.x, t1.y, t1.z, .17);
+      at(new V3(0, -.47, .07), t1); shadow[2].set(t1.x, t1.y, t1.z, .16);
+
+      // face: blinking and little glances
+      blink -= dt; if (blink < -.16) blink = 1.6 + Math.random() * 3.4;
+      const lidA = blink < 0 ? Math.sin(-blink / .16 * Math.PI) : 0;
+      gz -= dt; if (gz < 0) { gz = .7 + Math.random() * 2; gazeT.set((Math.random() - .5) * .3, (Math.random() - .5) * .16); }
+      gazeU.uGaze.value.lerp(gazeT, 1 - Math.exp(-18 * dt));
+      for (const I of [real, refl]) {
+        I.head.matrix.compose(headPos, headQuat, one); I.head.matrixWorldNeedsUpdate = true;
+        for (const l of I.lids) { l.rotation.x = .62 - lidA * 2.05; l.material.color.copy(U.uSkin.value).multiplyScalar(.62); }
+      }
+    },
+  };
+}

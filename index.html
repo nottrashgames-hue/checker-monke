@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checker Monke</title><meta name="description" content="A WebXR ape game: no legs, no joystick, just your arms and a checkered field.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'><path fill='%2394dc6a' d='M0 0h4v4H0z'/><path fill='%23379a35' d='M0 0h2v2H0zM2 2h2v2H2z'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800&display=swap">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#9fd6ee;color:#17330f;font:700 17px/1.5 Nunito,"Trebuchet MS",sans-serif}
+#stage{position:fixed;inset:0}canvas{display:block;touch-action:none}
+#ui{position:fixed;left:clamp(20px,6vw,88px);top:50%;transform:translateY(-50%);width:min(400px,calc(100vw - 40px));transition:opacity .2s}
+h1{font:400 clamp(54px,8vw,96px)/.88 "Lilita One",Impact,sans-serif;color:#fff;margin:0 0 18px;text-shadow:0 5px 0 #246b22}
+p{margin:0 0 20px;max-width:34ch}
+button{font:inherit;cursor:pointer;border:0;min-height:48px;border-radius:12px;padding:0 24px}
+button:focus-visible{outline:4px solid #fff;outline-offset:3px}
+#vr{background:#17330f;color:#fff;font-size:20px;min-height:60px;padding:0 34px}#vr:hover:enabled{background:#26551a}#vr:disabled{opacity:.6;cursor:default}
+#desk{background:#fff;color:#17330f}#desk:hover{background:#e6f9d8}
+.row{display:flex;gap:12px;flex-wrap:wrap}#note{min-height:1.5em;margin:12px 0}
+#furs{gap:10px}#furs button{width:44px;min-height:44px;padding:0;border-radius:50%;border:3px solid #fff}#furs button[aria-pressed=true]{border-color:#17330f}
+#hud{position:fixed;inset:auto 0 0 0;padding:14px 18px;display:none;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap;color:#fff;background:#17330fd9;font-size:15px}
+#hud button{min-height:40px;background:#fff}
+body[data-mode=desktop] #ui,body[data-mode=vr] #ui{opacity:0;pointer-events:none;visibility:hidden}body[data-mode=desktop] #hud{display:flex}
+@media(max-width:760px){#ui{top:auto;bottom:20px;transform:none;left:20px}h1{font-size:52px;margin-bottom:10px}p{margin-bottom:12px}}
+</style></head><body>
+<div id="stage"></div>
+<main id="ui"><h1>Checker Monke</h1><p>No legs, no joystick. Slap the ground, push off, and swing your arms to run.</p>
+<div class="row"><button id="vr" disabled>Loading</button><button id="desk">Try on desktop</button></div>
+<div id="note" role="status"></div><div class="row" id="furs" role="group" aria-label="Fur colour"></div></main>
+<div id="hud"><span>WASD move</span><span>Shift run</span><span>Space jump</span><span>V view</span><span>M mirror</span><span>C colour</span><button id="menu">Menu</button></div>
+<script type="module" src="./src/main.js"></script>
+</body></html>
