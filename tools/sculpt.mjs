@@ -292,6 +292,8 @@ push('position', new Float32Array(m.p)); push('normal', i8(m.n)); push('ao', u8(
 
 if (part === 'gun') { push('color', u8(m.col.map(c => c ** (1 / 2.2)))); push('fx', u8(m.fx)); } else { push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn)); }
 push('index', new Uint16Array(m.index));
+// ragdolls share the vertices but draw a lighter set of triangles
+if (part !== 'gun') push('lod', new Uint16Array(MeshoptSimplifier.simplify(new Uint32Array(m.index), new Float32Array(m.p), 3, Math.floor(m.index.length * .36 / 3) * 3, .03, [])[0]));
 if (m.si?.length) { push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
 const meta = part === 'gun' ? { layout } : { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
 writeFileSync(`assets/${part}.bin`, Buffer.concat(chunks));

@@ -5,12 +5,14 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=7`).then(r => r.json()), fetch(`assets/${name}.bin?v=7`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=8`).then(r => r.json()), fetch(`assets/${name}.bin?v=8`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
   g.setIndex(new THREE.BufferAttribute(get('index'), 1));
-  return { g, meta };
+  // the same vertices with fewer triangles, for ragdolls
+  const low = new THREE.BufferGeometry(); for (const k in g.attributes) low.setAttribute(k, g.attributes[k]); low.setIndex(new THREE.BufferAttribute(get('lod'), 1));
+  return { g, low, meta };
 }
 
 /* Fur is shaded from the sculpt's rest position, so the face mask, mouth and belly patch are
@@ -38,7 +40,7 @@ const bodyMask = `
   skin = min(skin, -vPalm);
   float ink = 0., shade = 1.;`;
 
-export function furMaterial(head, U, stencil) {
+export function furMaterial(head, U, stencil, scan) {
   const m = new THREE.MeshLambertMaterial({ color: 0xffffff, ...stencil });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, U);
@@ -49,7 +51,7 @@ export function furMaterial(head, U, stencil) {
       vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn;
-      uniform sampler2D uFurTex, uNoise; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
+      uniform sampler2D uFurTex, uNoise; uniform float uScan; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
       float gFuzz;`)
       .replace('#include <color_fragment>', `
       vec3 w = abs(vFn); w = w*w*w; w /= w.x+w.y+w.z;
@@ -66,9 +68,11 @@ export function furMaterial(head, U, stencil) {
       .replace('#include <opaque_fragment>', `
       float rim = pow(1.-clamp(dot(normalize(vViewPosition), normal),0.,1.), 3.);
       outgoingLight += uTip * rim * gFuzz * .34 * vAo;
+      ${scan ? `if(uScan<1.){ float line=mix(-.82,.24,uScan)-vRest.y; vec3 cell=abs(fract(vRest*26.)-.5); if(line<0. && (line<-.16 || max(cell.x,max(cell.y,cell.z))<.44)) discard;
+        vec3 hot=vec3(.10,.85,1.); outgoingLight=line<0.?hot*1.1:mix(outgoingLight,hot*1.5+.35,exp(-line*22.)); }` : ''}
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'fur' + head;
+  m.customProgramCacheKey = () => 'fur' + head + !!scan;
   return m;
 }
 
@@ -92,6 +96,8 @@ export async function createAvatar(U, reflStencil) {
   const rig = body.meta.rig, v = a => new V3(...a), mir = (a, s) => new V3(a[0] * s, a[1], a[2]);
   const gazeU = { uGaze: { value: new THREE.Vector2() } };
 
+  const smallEye = new THREE.SphereGeometry(head.meta.eye.r, 16, 12);
+
   /* rest pose, per side */
   const NECK = v(rig.neck), BELLY = new V3(0, -.36, .07);
   const arms = [1, -1].map(s => ({
@@ -108,17 +114,17 @@ export async function createAvatar(U, reflStencil) {
   }));
   const pivots = [NECK, BELLY];
   for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E, a.W, a.W); }
-  const bones = pivots.map(() => new THREE.Bone());
-  const skeleton = new THREE.Skeleton(bones, pivots.map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
+  const makeSkeleton = () => new THREE.Skeleton(pivots.map(() => new THREE.Bone()), pivots.map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
+  const skeleton = makeSkeleton(), bones = skeleton.bones;
 
-  function instance(stencil) {
+  function instance(stencil, skel = skeleton, u = U, gaze = gazeU, low = false) {
     const root = new THREE.Group(), hg = new THREE.Group(); hg.matrixAutoUpdate = false;
-    const bm = new THREE.SkinnedMesh(body.g, furMaterial(false, U, stencil));
-    bm.bindMode = 'detached'; bm.bind(skeleton, new M4()); bm.frustumCulled = false;
-    const hm = new THREE.Mesh(head.g, furMaterial(true, U, stencil)); hg.add(hm);
+    const bm = new (skel ? THREE.SkinnedMesh : THREE.Mesh)(low ? body.low : body.g, furMaterial(false, u, stencil, low));
+    if (skel) { bm.bindMode = 'detached'; bm.bind(skel, new M4()); } bm.frustumCulled = false;
+    const hm = new THREE.Mesh(low ? head.low : head.g, furMaterial(true, u, stencil, low)); hg.add(hm);
     for (const s of [1, -1]) {
       const c = v(head.meta.eye.c); c.x *= s;
-      const e = new THREE.Mesh(new THREE.SphereGeometry(head.meta.eye.r, 28, 20), eyeMaterial(gazeU, stencil)); e.position.copy(c); e.scale.z = .46; // flat, button-like eyes
+      const e = new THREE.Mesh(low ? smallEye : new THREE.SphereGeometry(head.meta.eye.r, 28, 20), eyeMaterial(gaze, stencil)); e.position.copy(c); e.scale.z = .46; // flat, button-like eyes
       hg.add(e);
     }
     root.add(bm, hg); root.traverse(o => { o.frustumCulled = false; if (stencil) o.renderOrder = 12; });
@@ -138,7 +144,7 @@ export async function createAvatar(U, reflStencil) {
   };
 
   return {
-    real, refl, shadow, rig, arms, skeleton, tips,
+    real, refl, shadow, rig, arms, skeleton, tips, instance, makeSkeleton, low: [body.low, head.low],
     /* hands[side] = { palm, fwd, up, curl:[index,outer finger,thumb] } in world space, side 0 = right */
     update(dt, headPos, headQuat, hands, vel) {
       T += dt;

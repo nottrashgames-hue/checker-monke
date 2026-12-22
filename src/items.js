@@ -1,7 +1,8 @@
 // What the props look like, plus the spawn gun: its menu, aiming and stand.
 import * as THREE from 'three';
 import { KINDS, DEBRIS } from './physics.js';
-import { createMenu, ITEMS as MENU } from './spawnmenu.js';
+import { createMenu, ITEMS as MENU, step } from './spawnmenu.js';
+import { createRagdolls } from './ragdoll.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, UP = new V3(0, 1, 0);
 
 /* ---------- modelling helpers: everything is merged into one coloured mesh per kind ---------- */
@@ -63,7 +64,7 @@ function barrelGeo() {
 }
 // the gun is sculpted by tools/sculpt.mjs
 export async function loadGun() {
-  const [meta, buf] = await Promise.all([fetch('assets/gun.json?v=7').then(r => r.json()), fetch('assets/gun.bin?v=7').then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+  const [meta, buf] = await Promise.all([fetch('assets/gun.json?v=8').then(r => r.json()), fetch('assets/gun.bin?v=8').then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
@@ -102,7 +103,7 @@ function woodTexture() {
 
 /* ---------- everything on screen ---------- */
 const APPEAR = .55; // seconds a spawned thing takes to materialise
-export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo }) {
+export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo, avatar, U, palette }) {
   const map = woodTexture(), refl = new THREE.Group(); refl.matrixAutoUpdate = false; refl.matrix.copy(reflMatrix); scene.add(refl);
   const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true }), fadeMat = new THREE.MeshLambertMaterial({ map, vertexColors: true, transparent: true });
   // spawned things are printed from the bottom up behind a bright scan line
@@ -121,18 +122,17 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
   const geos = { crate: crateGeo(), chair: chairGeo(), barrel: barrelGeo(), gun: gunGeo };
   const B = {}; for (const k in geos) B[k] = k === 'gun' ? batch(geos[k], gunMat, 1) : batch(geos[k], solid, 32, true); for (const k in DEBRIS) B[k] = batch(debrisGeo(k), fadeMat, 120, true);
   const hc = document.createElement('canvas'); hc.width = hc.height = 64; const hx = hc.getContext('2d'), hg = hx.createRadialGradient(32, 32, 4, 32, 32, 32); hg.addColorStop(0, 'rgba(6,20,8,.72)'); hg.addColorStop(.45, 'rgba(6,20,8,.5)'); hg.addColorStop(1, 'rgba(6,20,8,0)'); hx.fillStyle = hg; hx.fillRect(0, 0, 64, 64);
-  const shadows = batch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(hc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 40, true); fades(shadows.I.material); shadows.I.renderOrder = 1; shadows.R.renderOrder = 12.1;
+  const shadows = batch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(hc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 72, true); fades(shadows.I.material); shadows.I.renderOrder = 1; shadows.R.renderOrder = 12.1;
 
   /* spawn effect: sparks, rings on the ground and soft glows, all pooled */
   const add = m => Object.assign(m, { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), dot = (paint) => { const c = document.createElement('canvas'); c.width = c.height = 128; paint(c.getContext('2d')); return new THREE.CanvasTexture(c); };
   const radial = stops => dot(x => { const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); stops.forEach(([t, a]) => g.addColorStop(t, `rgba(255,255,255,${a})`)); x.fillStyle = g; x.fillRect(0, 0, 128, 128); });
-  const FX = { spark: batch(new THREE.OctahedronGeometry(1, 0), add(new THREE.MeshBasicMaterial({ color: 0x7af2ff })), 220, true), ring: batch(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), add(new THREE.MeshBasicMaterial({ map: radial([[0, 0], [.70, 0], [.88, .95], [.94, .95], [1, 0]]), color: 0x38dfff })), 16, true), glow: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: radial([[0, 1], [.18, .6], [.5, .16], [1, 0]]), color: 0x4fe6ff })), 24, true) };
+  const FX = { spark: batch(new THREE.OctahedronGeometry(1, 0), add(new THREE.MeshBasicMaterial({ color: 0x7af2ff })), 220, true), glow: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: radial([[0, 1], [.18, .6], [.5, .16], [1, 0]]), color: 0x4fe6ff })), 24, true) };
   for (const k in FX) { FX[k].I.renderOrder = 5; FX[k].n = 0; } const live = [], R1 = () => Math.random() * 2 - 1, fq = new Q(), fs = new V3(), fv = new V3();
   const effect = (from, to, bottom) => {
     const base = new V3(to.x, Math.max(.012, to.y - bottom + .006), to.z), path = to.clone().sub(from), L = path.length(), dirn = path.clone().normalize();
     live.push({ k: 'glow', pos: from.clone().addScaledVector(dirn, .01), life: .14, s: .13, s1: .05 }, { k: 'glow', pos: to.clone(), wait: .06, life: .45, s: .15, s1: .62, a: .55 });
     for (let i = 0; i < 22; i++) live.push({ k: 'spark', pos: from.clone().addScaledVector(path, i / 22), vel: new V3(R1(), R1(), R1()).multiplyScalar(.22).addScaledVector(dirn, .5), wait: i / 22 * .07, life: .16 + Math.random() * .16, s: .0055, dir: dirn, long: Math.min(6, L * 4 + 2) });   // the bolt
-    for (const [w, s] of [[.06, .52], [.20, .40], [.46, .72]]) live.push({ k: 'ring', pos: base, wait: w, life: .42, s: .10, s1: s });
     for (let i = 0; i < 34; i++) live.push({ k: 'spark', c: base, r: .27 + Math.random() * .06, t: i * 2.4, w: 7 + Math.random() * 3, up: bottom * 2 / APPEAR * (.75 + Math.random() * .6), wait: .06 + Math.random() * .34, life: .3 + Math.random() * .25, s: .0045 + Math.random() * .004, pos: new V3() }); // swirl up round it
     for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283, v = new V3(Math.cos(a), .5 + Math.random() * 1.3, Math.sin(a)); live.push({ k: 'spark', pos: to.clone().addScaledVector(v, .18), vel: v.multiplyScalar(.7 + Math.random() * .6), g: 2.6, wait: APPEAR * .84, life: .35 + Math.random() * .25, s: .007 }); } // done!
     if (live.length > 400) live.splice(0, live.length - 400);
@@ -157,7 +157,8 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
   const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.anisotropy = 4; const plate = new THREE.Mesh(new THREE.PlaneGeometry(.27, .152), new THREE.MeshBasicMaterial({ map: st })); plate.position.copy(new V3(0, .300, .112).applyQuaternion(sq).add(sp)); plate.quaternion.copy(sq).multiply(new Q().setFromEuler(E(-.35, 0, 0))); scene.add(plate);
   const home = { pos: new V3(-.005, .505, 0).applyQuaternion(sq).add(sp), q: sq.clone().multiply(new Q().setFromAxisAngle(UP, Math.PI / 2)) };
 
-  const menuUi = createMenu(geos, mat), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
+  const dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR }); geos.doll = dolls.ghost;
+  const menuUi = createMenu(geos, mat, { doll: dolls.mini() }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
   /* aim preview */
   const holo = { uT: { value: 0 } }, shine = (vs, fs, side) => new THREE.ShaderMaterial({ uniforms: holo, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side, vertexShader: `varying vec3 vL,vN,vV; void main(){vL=position;vec4 e=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vV=-e.xyz;${vs}gl_Position=projectionMatrix*e;}`, fragmentShader: `uniform float uT; varying vec3 vL,vN,vV; void main(){${fs}\n#include <colorspace_fragment>\n}` });
   const ghost = new THREE.Mesh(geos.crate, shine('', 'float f=pow(1.-abs(dot(normalize(vN),normalize(vV))),2.), l=smoothstep(.55,.9,fract(vL.y*22.-uT*.7)); gl_FragColor=vec4(.08,.62,.85,.10+f*.55+l*.16);', THREE.FrontSide)); ghost.visible = false; ghost.renderOrder = 14; scene.add(ghost);
@@ -169,6 +170,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
     reset() { physics.reset(); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); api.open = false; live.length = 0; },
     side() { return physics.holds.findIndex(h => h?.prop === gun); }, // which hand has the gun, or -1
     select(i) { i = (i + MENU.length) % MENU.length; if (i === api.sel) return; api.sel = i; api.onSelect?.(); },
+    move(dx, dy) { api.select(step(api.sel, dx, dy)); },
     toggle() { api.open = !api.open; },
     target(head) {
       const kind = MENU[api.sel][0], K = KINDS[kind]; dir.set(0, 0, -1).applyQuaternion(gun.q); const from = t1.set(0, .027, -.172).applyQuaternion(gun.q).add(gun.pos).clone(), hit = physics.aim(from, dir, 5), dist = hit ? hit.dist : 2.2;
@@ -177,7 +179,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
     },
     fire(head) { const t = api.target(head); charge = 1;
       gun.body.applyImpulseAtPoint(t2.set(0, .5, 1).applyQuaternion(gun.q).multiplyScalar(.16), t.from, true); // a little kick
-      if (t.kind === 'clear') { let n = 0; for (const p of physics.props) if (p !== gun && !physics.isHeld(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }, { k: 'ring', pos: new V3(p.pos.x, Math.max(.012, p.pos.y - p.K.bottom), p.pos.z), life: .3, s: .5, s1: .05 }); physics.clear(); return 'clear'; }
+      if (t.kind === 'clear') { let n = 0; for (const p of physics.things) if (!physics.isHeld(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }); physics.clear(); return 'clear'; }
       const p = physics.spawn(t.kind, t.pos, t.q); p.fresh = true; effect(t.from, t.pos, KINDS[t.kind].bottom); return t.kind; },
     // the free hand can poke a menu row
     poke(tip) { const i = menuUi.poke(tip); if (i < 0) return false; if (i === api.sel) api.onSelect?.(); else api.select(i); return true; },
@@ -185,9 +187,9 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
       T += dt; holo.uT.value = T; charge = Math.max(0, charge - dt * 2.6); glow.value = .95 + .10 * Math.sin(T * 3) + charge * 2.2; const s = api.side(), n = {}; for (const k in B) n[k] = 0; let sh = 0;
       if (s < 0) { lost = !gun.body.isFixed() && gun.pos.distanceTo(head) > 7 ? lost + dt : 0; if (lost > 1.5 || gun.pos.y < -1) { physics.remove(gun); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); lost = 0; } } // a gun left behind goes back to its stand
       const place = (k, pos, q, size, fade) => { const b = B[k], i = n[k]++; if (i >= b.I.instanceMatrix.count) return; b.I.setMatrixAt(i, m4.compose(pos, q, one.setScalar(size))); if (b.fade) b.fade.setX(i, fade); };
-      const shade = (p, r, y, fade = 1) => { if (sh >= 40) return; const h = Math.max(0, p.y - y), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, .004 + sh * .00002, p.z), t0, one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
-      for (const p of physics.props) { const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); shade(p.pos, { crate: .74, chair: .66, barrel: .66, gun: .24 }[p.kind], p.K.bottom, a); }
-      runFx(dt, head);
+      const shade = (p, r, y, fade = 1) => { if (sh >= 72) return; const h = Math.max(0, p.y - y), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, .004 + sh * .00002, p.z), t0, one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
+      for (const p of physics.props) { if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); shade(p.pos, { crate: .74, chair: .66, barrel: .66, gun: .24 }[p.kind], p.K.bottom, a); }
+      runFx(dt, head); dolls.update(physics);
       for (const x of physics.debris) place(x.kind, x.pos, x.q, 1, x.fade);
       for (const k in B) { const b = B[k]; b.I.count = b.R.count = Math.min(n[k], b.I.instanceMatrix.count); b.I.instanceMatrix.needsUpdate = true; if (b.fade) b.fade.needsUpdate = true; }
       shadows.I.count = shadows.R.count = sh; shadows.I.instanceMatrix.needsUpdate = shadows.fade.needsUpdate = true;
@@ -196,7 +198,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, gunGeo
       if (held) {
         const t = api.target(head); beam.position.copy(t.from); beam.quaternion.copy(gun.q); beam.scale.z = t.from.distanceTo(t.end); ghost.visible = t.kind !== 'clear'; if (ghost.visible) { ghost.geometry = geos[t.kind]; ghost.position.copy(t.pos); ghost.quaternion.copy(t.q); }
         t1.set(s ? .21 : -.21, 0, 0).applyQuaternion(gun.q); t1.y = 0; t1.setLength(.21).setY(.10); menuAt.copy(gun.pos).add(t1); // beside the gun, towards the free hand, so it never hides the target
-        if (api.open) menuUi.draw(api.sel, physics.props.length - 1, s);
+        if (api.open) menuUi.draw(api.sel, physics.things.length, s);
       }
       menuUi.update(dt, held && api.open, api.sel, menuAt, head);
     },

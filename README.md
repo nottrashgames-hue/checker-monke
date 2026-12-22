@@ -10,10 +10,10 @@ A WebXR ape game with arm-swing locomotion on an endless light/dark green checke
 | Grip | Pick things up; let go to drop or throw. Heavy things need two hands |
 | Push a held thing into the ground | Lifts you up |
 | Spawn gun: trigger | Spawn what is selected |
-| Spawn gun: B (right hand) or Y (left hand) | Open or close the menu; pick with the stick up/down or poke it with your other hand |
+| Spawn gun: B (right hand) or Y (left hand) | Open or close the menu; pick with the stick or poke it with your other hand |
 | Trigger / grip / thumb | Curl fingers |
 
-Desktop: WASD, Shift to run, Space to jump, V for view, E to grab, G for the spawn gun (B menu, 1-4 pick), click to spawn or throw. Click the computer's keys to use it.
+Desktop: WASD, Shift to run, Space to jump, V for view, E to grab, G for the spawn gun (B menu, 1-5 pick), click to spawn or throw. Click the computer's keys to use it.
 
 The mirror and the computer stay in one spot, right in front of where you start.
 

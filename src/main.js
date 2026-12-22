@@ -46,7 +46,7 @@ world.computer.onKey = ([what, n], side) => {
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
 const [avatar, physics, gunGeo] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadGun()]);
-const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, gunGeo }); U.uShadow.value = avatar.shadow;
+const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, gunGeo, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
 /* ---------- shared player state (rig-local) ---------- */
@@ -101,9 +101,10 @@ function readXR(frame) {
     const b = edge(5), pull = tr > .6 && !H.pull; H.pull = tr > (H.pull ? .35 : .6);
     if (gunHand() === i) { // holding the spawn gun
       if (b) { items.toggle(); sfx.key('channel'); buzz(i, .3, 25); } if (pull) fire(i);
-      const y = gp.axes[3] ?? 0; if (items.open && !H.flick && Math.abs(y) > .7 && Math.abs(y) > Math.abs(gp.axes[2] ?? 0)) { H.flick = true; items.select(items.sel + Math.sign(y)); } else if (Math.abs(y) < .35) H.flick = false;
+      const sx = gp.axes[2] ?? 0, sy = gp.axes[3] ?? 0, m = Math.max(Math.abs(sx), Math.abs(sy)); // the stick walks round the grid
+      if (items.open && !H.flick && m > .7) { H.flick = true; if (Math.abs(sx) > Math.abs(sy)) items.move(Math.sign(sx), 0); else items.move(0, Math.sign(sy)); } else if (m < .35) H.flick = false;
     }
-    if (i === 0) { const x = gp.axes[2] ?? gp.axes[0] ?? 0; if (snapReady && Math.abs(x) > .7 && Math.abs(x) > Math.abs(gp.axes[3] ?? 0)) { turn(-Math.sign(x) * Math.PI / 4); snapReady = false; } else if (Math.abs(x) < .35) snapReady = true; }
+    if (i === 0) { const x = items.open && gunHand() === 0 ? 0 : gp.axes[2] ?? gp.axes[0] ?? 0; if (snapReady && Math.abs(x) > .7 && Math.abs(x) > Math.abs(gp.axes[3] ?? 0)) { turn(-Math.sign(x) * Math.PI / 4); snapReady = false; } else if (Math.abs(x) < .35) snapReady = true; }
   }
   // a controller that has not reported yet just hangs by the player's side
   for (const i of [0, 1]) if (!xrSeen[i]) handsL[i].set(i ? -.25 : .25, headL.y - .5, headL.z - .2);
@@ -157,7 +158,7 @@ function clearGround(H, p) { // fingers lie flat on a surface rather than sinkin
 }
 const targets = [0, 1].map(() => ({ pos: new V3(), quat: new THREE.Quaternion() }));
 function simulate(dt) {
-  loco.shapes.length = 0; for (const p of physics.props) if (!physics.isHeld(p) && !p.body.isFixed() && p.pos.distanceToSquared(headW) < 4) loco.shapes.push(...p.shapes);
+  loco.shapes.length = 0; for (const p of physics.props) if (!physics.isHeld(p) && p.letgo === undefined && !p.body.isFixed() && p.pos.distanceToSquared(headW) < 4) loco.shapes.push(...p.shapes);
   loco.step(dt, headL, handsL, toWorld);
   headW.copy(toWorld(headL)); headQW.copy(rigQ).multiply(headQL);
   hand.forEach((H, i) => {
@@ -214,7 +215,7 @@ function deskGrab() {
 function deskHold(p) { const at = new V3().copy(p.colliders[0].projectPoint(hand[0].palm, true).point); grab(0, { found: { prop: p, point: at, dist: hand[0].palm.distanceTo(at) }, patient: true }); }
 function deskClick() {
   const H = physics.holds[0]; if (!H) return false; if (H.prop === items.gun) { fire(0); return true; }
-  const p = physics.release(0), v = Math.min(8, 60 / p.K.mass); p.body.setLinvel(gazeDir().multiplyScalar(v).add(loco.vel).add(new V3(0, 1.2, 0)), true); return true;
+  const p = physics.release(0), v = Math.min(8, 60 / p.K.mass); for (const x of physics.whole(p)) x.body.setLinvel(gazeDir().multiplyScalar(v).add(loco.vel).add(new V3(0, 1.2, 0)), true); return true;
 }
 const rigInv = p => p.clone().sub(rig.position).applyQuaternion(rigQ.clone().invert());
 
@@ -230,7 +231,7 @@ $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domE
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
   if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-4]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
+  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-5]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 let drag = false; const cv = renderer.domElement;

@@ -16,6 +16,15 @@ export const DEBRIS = { plank: [.18, .010, .055], splinter: [.10, .010, .055], b
   seat: [.082, .017, .16], leg: [.017, .145, .017], post: [.017, .165, .015], slat: [.13, .030, .009],
   stave: [.029, .27, .010], shard: [.029, .13, .010], lid: [.070, .010, .137], hoop: [.180, .016, .180] };
 const THIN = 'hoop'; // rings get a flat disc to roll on
+// A ragdoll: the ape's own proportions (rig in assets/body.json, metres from the middle of the head), as jointed parts.
+// Each part's local Y runs along its bone. `r0` turns that into the rest pose.
+const DOLL_AT = new V3(0, -.36, .072), NECK = new V3(0, -.135, .072), along = s => new V3(s * .6816, -.7317, 0), on = (s, t) => new V3(s * .142, -.215, .072).addScaledVector(along(s), t);
+const limb = (name, mass, r, half, c, r0 = new Q(), shade = .22, box = null) => ({ name, c, r0, K: { name: 'Ragdoll', mass, bottom: r, shade, sound: 'doll', shapes: [box ? { t: 'box', h: box, p: [0, 0, 0] } : { t: 'cyl', round: true, h: [r, half + r, r], p: [0, 0, 0] }] } });
+const armOf = s => { const r0 = new Q().setFromUnitVectors(new V3(0, 1, 0), along(s)); return [limb('upper', .28, .046, .09, on(s, .155), r0), limb('fore', .26, .043, .09, on(s, .465), r0), limb('hand', .22, .035, 0, on(s, .680), r0, .2, [.034, .052, .034])]; };
+export const DOLL = { at: DOLL_AT, parts: [limb('torso', 1.0, .125, .10, DOLL_AT, new Q(), .56), limb('head', .7, .128, 0, new V3(0, -.004, .022), new Q(), .40), ...armOf(1), ...armOf(-1)],
+  joints: [{ a: 0, b: 1, at: NECK, max: .75 }, ...[1, -1].flatMap((s, i) => { const u = 2 + i * 3; return [{ a: 0, b: u, at: on(s, 0), max: 1.6 }, { a: u, b: u + 1, at: on(s, .31), hinge: along(s).cross(new V3(0, 0, -1)).normalize() }, { a: u + 1, b: u + 2, at: on(s, .62), max: .95 }]; })] };
+KINDS.doll = { name: 'Ragdoll', mass: Math.round(DOLL.parts.reduce((m, p) => m + p.K.mass, 0)), bottom: .47 };
+const MAX_DOLLS = 4;
 const g = (member, filter) => (member << 16) | filter, STATIC = 1, PROP = 2, TORSO = 4, HELD = 8, BITS = 16;
 const GROUP = { fixed: g(STATIC, 0xffff), prop: g(PROP, 0xffff), held: g(HELD, STATIC | PROP | HELD | BITS), torso: g(TORSO, PROP), bits: g(BITS, STATIC | PROP | HELD) }; // loose bits ignore each other: nobody can tell, and it is far cheaper
 
@@ -36,10 +45,38 @@ class Physics {
   }
 
   spawn(kind, pos, quat = new Q(), { fixed = false } = {}) {
-    const K = KINDS[kind], desc = fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic();
+    const p = kind === 'doll' ? this.makeDoll(pos, quat) : this.make(kind, KINDS[kind], pos, quat, fixed);
+    if (kind !== 'gun') { const loose = this.things.filter(x => x !== p && !this.isHeld(x)), dolls = loose.filter(x => x.doll); if (p.doll && dolls.length >= MAX_DOLLS) this.remove(dolls[0]); else if (loose.length >= MAX_PROPS) this.remove(loose[0]); }
+    return p;
+  }
+  // everything spawned, a ragdoll counting once
+  get things() { return this.props.filter(p => p.kind !== 'gun' && (!p.doll || p.doll.parts[0] === p)); }
+  makeDoll(pos, quat) {
+    const doll = { id: this.id, parts: [], quiet: 0 };
+    for (const d of DOLL.parts) { const p = this.make('doll', d.K, d.c.clone().sub(DOLL_AT).applyQuaternion(quat).add(pos), quat.clone().multiply(d.r0), false); p.doll = doll; p.body.setAngularDamping(1.6); doll.parts.push(p); }
+    doll.limits = [];
+    for (const j of DOLL.joints) {
+      const A = DOLL.parts[j.a], B = DOLL.parts[j.b], inA = A.r0.clone().invert(), inB = B.r0.clone().invert(), at = [[A, inA], [B, inB]].map(([d, q]) => j.at.clone().sub(d.c).applyQuaternion(q));
+      const data = j.hinge ? RAPIER.JointData.revolute(...at, j.hinge.clone().applyQuaternion(inA)) : RAPIER.JointData.spherical(...at); if (j.hinge) { data.limitsEnabled = true; data.limits = [-.05, 2.3]; }
+      this.world.createImpulseJoint(data, doll.parts[j.a].body, doll.parts[j.b].body, true).setContactsEnabled(false);
+      if (j.max) doll.limits.push({ a: doll.parts[j.a], b: doll.parts[j.b], max: j.max, rest: inB.clone().multiply(A.r0) });
+    }
+    return doll.parts[0];
+  }
+  // ball joints only bend so far: past that the two parts are turned back towards each other
+  stiffen(doll, dt) {
+    for (const { a: A, b: B, max, rest } of doll.limits) {
+      if (A.body.isSleeping() && B.body.isSleeping()) continue; const e = B.q.clone().multiply(rest).multiply(qa.copy(A.q).invert()); if (e.w < 0) e.set(-e.x, -e.y, -e.z, -e.w);
+      const s = Math.hypot(e.x, e.y, e.z), over = 2 * Math.atan2(s, e.w) - max; if (over <= 0) continue; const n = new V3(e.x, e.y, e.z).divideScalar(s);
+      const now = B.w.dot(n) - A.w.dot(n), want = -Math.min(8, over * .25 / dt), dw = want - now; if (dw >= 0) continue; const ia = A.I.x + A.I.y + A.I.z, ib = B.I.x + B.I.y + B.I.z;
+      B.body.setAngvel(B.w.addScaledVector(n, dw * ia / (ia + ib)), true); A.body.setAngvel(A.w.addScaledVector(n, -dw * ib / (ia + ib)), true);
+    }
+  }
+  make(kind, K, pos, quat, fixed) {
+    const desc = fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic();
     const body = this.world.createRigidBody(desc.setTranslation(pos.x, pos.y, pos.z).setRotation(quat).setCcdEnabled(true).setAngularDamping(.4).setLinearDamping(.05));
     const vol = K.shapes.map(s => s.h[0] * s.h[1] * s.h[2]), V = vol.reduce((x, y) => x + y);
-    const colliders = K.shapes.map((s, i) => this.world.createCollider((s.t === 'box' ? RAPIER.ColliderDesc.cuboid(...s.h) : RAPIER.ColliderDesc.cylinder(s.h[1], s.h[0]))
+    const colliders = K.shapes.map((s, i) => this.world.createCollider((s.t === 'box' ? RAPIER.ColliderDesc.cuboid(...s.h) : s.round ? (s.h[1] > s.h[0] ? RAPIER.ColliderDesc.capsule(s.h[1] - s.h[0], s.h[0]) : RAPIER.ColliderDesc.ball(s.h[0])) : RAPIER.ColliderDesc.cylinder(s.h[1], s.h[0]))
       .setTranslation(...s.p).setMass(K.mass * vol[i] / V).setFriction(.55).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(kind === 'crate' ? .08 : .15).setCollisionGroups(GROUP.prop), body));
     body.recomputeMassPropertiesFromColliders();
     const I = body.principalInertia(), f = body.principalInertiaLocalFrame();
@@ -47,17 +84,17 @@ class Physics {
       shapes: K.shapes.map(s => ({ t: s.t, h: new V3(...s.h), o: new V3(...s.p), c: new V3(), q: null, qi: new Q(), top: 0, prop: null })) };
     for (const s of p.shapes) { s.q = p.q; s.prop = p; } this.refresh(p);
     for (const col of colliders) col.owner = p; this.byCollider ??= new Map(); colliders.forEach(col => this.byCollider.set(col.handle, p));
-    this.props.push(p);
-    if (kind !== 'gun') { const loose = this.props.filter(x => x.kind !== 'gun' && !this.isHeld(x)); if (loose.length > MAX_PROPS) this.remove(loose[0]); }
-    return p;
+    this.props.push(p); return p;
   }
   remove(p) {
-    if (p.dead) return; this.holds.forEach((h, i) => { if (h?.prop === p) this.release(i); });
+    if (p.dead) return; if (p.doll && !p.doll.gone) { p.doll.gone = true; p.doll.parts.forEach(x => this.remove(x)); return; }
+    this.holds.forEach((h, i) => { if (h?.prop === p) this.release(i); });
     p.dead = true; p.colliders.forEach(col => this.byCollider.delete(col.handle)); this.world.removeRigidBody(p.body); this.props.splice(this.props.indexOf(p), 1);
   }
   clear() { for (const p of [...this.props]) if (p.kind !== 'gun' && !this.isHeld(p)) this.remove(p); }
   reset() { this.release(0); this.release(1); for (const p of [...this.props]) this.remove(p); for (const x of this.debris) this.world.removeRigidBody(x.body); this.debris.length = 0; }
-  isHeld(p) { return this.holds.some(h => h?.prop === p); }
+  isHeld(p) { return this.holds.some(h => h && (h.prop === p || p.doll && h.prop.doll === p.doll)); }
+  whole(p) { return p.doll ? p.doll.parts : [p]; }
 
   refresh(p) {
     p.pos.copy(p.body.translation()); p.q.copy(p.body.rotation()); p.vel.copy(p.body.linvel()); p.w.copy(p.body.angvel());
@@ -89,10 +126,15 @@ class Physics {
       const inv = qa.copy(p.q).invert(), out = b.copy(palm).sub(found.point); if (found.dist > 1e-4) H.la.copy(found.point).addScaledVector(out.normalize(), Math.min(.022, found.dist)); else H.la.copy(palm);
       H.la.sub(p.pos).applyQuaternion(inv); H.rel.copy(quat).invert().multiply(p.q);
     }
-    H.hq.copy(H.rel).invert(); this.anchor(H); this.holds[i] = H; p.colliders.forEach(col => col.setCollisionGroups(GROUP.held)); p.body.wakeUp(); return H;
+    H.hq.copy(H.rel).invert(); this.anchor(H); this.holds[i] = H; for (const x of this.whole(p)) x.colliders.forEach(col => col.setCollisionGroups(GROUP.held)); p.body.wakeUp(); return H;
   }
   anchor(H) { return H.anchor.copy(H.la).applyQuaternion(H.prop.q).add(H.prop.pos); }
-  release(i) { const H = this.holds[i]; if (!H) return; this.holds[i] = null; if (!this.isHeld(H.prop)) H.prop.free = .35; this.onRelease?.(H, i); return H.prop; }
+  release(i) { const H = this.holds[i]; if (!H) return; this.holds[i] = null; if (!this.isHeld(H.prop)) for (const x of this.whole(H.prop)) { x.free = .35; x.letgo = .15; } this.onRelease?.(H, i); return H.prop; }
+  // just let go of: hands pass through it until they are clear, so opening your fingers never bats it away
+  settle(p, targets, dt) {
+    if (p.letgo > 0) p.letgo -= dt; const parts = this.whole(p), gap = (at, x) => Math.min(...x.colliders.map(col => { const r = col.projectPoint(at, true); return r.isInside ? 0 : a.copy(r.point).distanceTo(at); }));
+    if (p.letgo <= 0 && !targets.some(t => t.pos && parts.some(x => x.pos.distanceToSquared(t.pos) < 1 && gap(t.pos, x) < .10))) parts.forEach(x => x.letgo = undefined);
+  }
   // what the hand looks like while it holds something: it follows the object, not the controller
   handQuat(i, out) { const H = this.holds[i]; return out.copy(H.prop.q).multiply(H.hq); }
 
@@ -114,12 +156,16 @@ class Physics {
     p.vel.copy(body.linvel()); p.w.copy(body.angvel());
   }
   // a bare hand leaning on or hitting something
-  press(p, at, gap, dt) { if (p.dead) return; const J = Math.min(gap.length() * 900, ARM_FORCE * .8) * dt; if (J > 1e-5 && !this.isHeld(p)) p.body.applyImpulseAtPoint(a.copy(gap).setLength(J), at, true); }
+  // it shoves things along at walking pace, and never flings them however light they are
+  press(p, at, gap, dt) {
+    const l = gap.length(); if (p.dead || l < 1e-5 || this.isHeld(p)) return; const n = b.copy(gap).divideScalar(l).clone(), dv = Math.min(l * 14, 2) - this.velocityAt(p, at, new V3()).dot(n); if (dv <= 0) return;
+    p.body.applyImpulseAtPoint(n.clone().multiplyScalar(Math.min(l * 900 * dt, ARM_FORCE * .8 * dt, dv * .5 / this.give(p, at, n))), at, true);
+  }
   hit(p, at, vel) {
     if (p.dead) return 0;
     const v = b.copy(vel).clampLength(0, 9).sub(this.velocityAt(p, at, d)), s = v.length(); if (s < .4 || p.body.isFixed()) return s;
     if (p.K.toughness && s > p.K.toughness + .6) { this.shatter(p, vel); return s; }
-    p.body.applyImpulseAtPoint(v.multiplyScalar(Math.min(2.2, p.K.mass * .5)), at, true); return s;
+    p.body.applyImpulseAtPoint(v.multiplyScalar(p.K.mass * (p.doll ? .6 : .34)), at, true); return s;
   }
 
   /* ---- breaking ---- */
@@ -162,12 +208,14 @@ class Physics {
     this.holds.forEach((H, i) => { if (H) this.drive(H, targets[i].pos, targets[i].quat, dt, two ? .35 : 1); });
     this.props.forEach(p => { calm(p); p.speed = p.vel.length(); (p.was ??= new V3()).copy(p.vel); }); // nothing ever moves faster than a hard throw, however it got squeezed
     if (head) { const y = Math.max(.24, head.y - .34), t = this.torso.translation(), to = { x: head.x, y, z: head.z }; if (Math.hypot(t.x - to.x, t.y - y, t.z - to.z) > .12) this.torso.setTranslation(to, true); this.torso.setNextKinematicTranslation(to); }
+    for (const p of this.props) if (p.doll?.parts[0] === p) { p.doll.quiet -= dt; this.stiffen(p.doll, dt); }
     this.world.timestep = dt; this.world.step();
 
-    const broken = [];
+    for (const p of this.props) if (p.letgo !== undefined && (!p.doll || p.doll.parts[0] === p)) { if (this.isHeld(p)) this.whole(p).forEach(x => x.letgo = undefined); else this.settle(p, targets, dt); }
+    const broken = [], tp = this.torso.translation(), inBelly = p => Math.hypot(p.pos.x - tp.x, p.pos.z - tp.z) < .42 && p.pos.y > tp.y - .5 && p.pos.y < tp.y + .5 && p.colliders.some(col => { const r = col.projectPoint(tp, true); return r.isInside || Math.hypot(r.point.x - tp.x, r.point.z - tp.z) < .11 && Math.abs(r.point.y - tp.y) < .24; });
     for (const p of this.props) {
       this.refresh(p); p.touch.length = 0; p.quiet -= dt;
-      if (p.free > 0 && (p.free -= dt) <= 0 && !this.isHeld(p)) p.colliders.forEach(col => col.setCollisionGroups(GROUP.prop));
+      if (p.free > 0 && (p.free -= dt) <= 0 && !this.isHeld(p)) if (inBelly(p)) p.free = .05; else p.colliders.forEach(col => col.setCollisionGroups(GROUP.prop));
       if (p.body.isSleeping() || p.body.isFixed()) continue; let worst = 0, by = null;
       for (const col of p.colliders) this.world.contactPairsWith(col, o => {
         let J = 0, near = false; const other = this.byCollider.get(o.handle), n = new V3();
@@ -176,7 +224,7 @@ class Physics {
         if (near && (this.fixed.has(o.handle) || other && n.y > .5 && !this.isHeld(other) && other.vel.lengthSq() < .5)) p.touch.push(n);
       });
       const dv = Math.max(worst / p.K.mass, a.copy(p.vel).sub(p.was).length()); // round things land softly on any one contact, so look at the jolt as well
-      if (dv > .5 && p.quiet <= 0) { p.quiet = .09; this.onImpact?.(p, Math.min(1, dv / 5), by && this.fixed.has(by.handle)); }
+      if (dv > (p.doll ? 1 : .5) && p.quiet <= 0 && !(p.doll?.quiet > 0)) { p.quiet = .09; if (p.doll) p.doll.quiet = .12; this.onImpact?.(p, Math.min(1, dv / 5), by && this.fixed.has(by.handle)); }
       if (p.K.toughness && (dv > p.K.toughness || p.speed > p.K.smash && dv > 1)) broken.push(p);
     }
     broken.forEach(p => this.shatter(p));
@@ -194,7 +242,7 @@ class Physics {
   // snap turns swing whatever is in your hands along with you
   swing(pivot, yaw) {
     qa.setFromAxisAngle(a.set(0, 1, 0), yaw); const done = new Set();
-    for (const H of this.holds) if (H && !done.has(H.prop)) { const p = H.prop; done.add(p); p.pos.sub(pivot).applyQuaternion(qa).add(pivot); p.q.premultiply(qa); p.vel.applyQuaternion(qa); p.body.setTranslation(p.pos, true); p.body.setRotation(p.q, true); p.body.setLinvel(p.vel, true); this.refresh(p); }
+    for (const H of this.holds) if (H) for (const p of this.whole(H.prop)) { if (done.has(p)) continue; done.add(p); p.pos.sub(pivot).applyQuaternion(qa).add(pivot); p.q.premultiply(qa); p.vel.applyQuaternion(qa); p.body.setTranslation(p.pos, true); p.body.setRotation(p.q, true); p.body.setLinvel(p.vel, true); this.refresh(p); }
     this.holds.forEach(H => H && this.anchor(H));
   }
   // where a ray lands, ignoring what is being held
