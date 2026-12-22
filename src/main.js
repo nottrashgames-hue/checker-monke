@@ -23,12 +23,28 @@ const U = {
   uFurTex: { value: furTexture() }, uNoise: { value: noiseTexture() }, uTime: { value: 0 }, uCenter: { value: new V3() }, uShadow: { value: [] },
   uFur: { value: new THREE.Color() }, uTip: { value: new THREE.Color() }, uSkin: { value: new THREE.Color() },
 };
-let colour = 0; try { colour = (+localStorage.getItem('fur') || 0) % PALETTE.length; } catch {}
-const setColour = i => { colour = (i + PALETTE.length) % PALETTE.length; const p = PALETTE[colour]; U.uFur.value.set(p[1]); U.uTip.value.set(p[2]); U.uSkin.value.set(p[3]); try { localStorage.setItem('fur', colour); } catch {} document.querySelectorAll('#furs button').forEach((b, k) => b.setAttribute('aria-pressed', k === colour)); };
+// colour is a palette index, or -1 for one mixed on the computer; rgb is 0-9 per channel
+let colour = 0, rgb = [0, 0, 0], channel = 0, world = null;
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} }, hex = c => '#' + c.getHexString();
+const paint = (name, fur, tip, skin) => {
+  U.uFur.value.set(fur); U.uTip.value.set(tip); U.uSkin.value.set(skin); save('fur', colour); save('rgb', rgb.join(''));
+  document.querySelectorAll('#furs button').forEach((b, k) => b.setAttribute('aria-pressed', k === colour));
+  screen = { name, fur: hex(U.uFur.value), tip: hex(U.uTip.value) }; redraw();
+};
+let screen = null; const redraw = () => world?.computer.draw({ ...screen, rgb, channel });
+const setColour = i => { colour = (i + PALETTE.length) % PALETTE.length; const p = PALETTE[colour], n = parseInt(p[1].slice(1), 16); rgb = [16, 8, 0].map(s => Math.round((n >> s & 255) / 255 * 9)); paint(...p); };
+const setRGB = v => {
+  colour = -1; rgb = v; const s = rgb.map(d => d / 9), css = c => `rgb(${c.map(x => Math.round(x * 255)).join(',')})`, mix = (c, t, k) => c.map((x, i) => x + (t[i] - x) * k);
+  paint('Custom', css(mix(s, [.16, .15, .15], .12)), css(mix(s, [1, 1, 1], .34)), css(mix([.79, .75, .72], s, .10)));
+};
 PALETTE.forEach((p, i) => { const b = document.createElement('button'); b.type = 'button'; b.title = b.ariaLabel = p[0]; b.style.background = `linear-gradient(135deg, ${p[2]}, ${p[1]})`; b.onclick = () => { setColour(i); sfx.pop(); }; $('furs').append(b); });
-setColour(colour);
 
-const world = createWorld(scene, U), loco = new Locomotion(); loco.boxes.push(world.box);
+const loco = new Locomotion(); world = createWorld(scene, U, PALETTE); loco.boxes.push(...world.boxes);
+{ let f = 0, m = ''; try { f = +localStorage.getItem('fur') || 0; m = localStorage.getItem('rgb') || ''; } catch {} f === -1 && /^\d{3}$/.test(m) ? setRGB([...m].map(Number)) : setColour(f < 0 ? 0 : f); }
+world.computer.onKey = ([what, n], side) => {
+  if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
+  sfx.key(what); if (side >= 0) buzz(side, .5, 22);
+};
 const avatar = await createAvatar(U, world.stencil); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
@@ -39,10 +55,6 @@ const hand = [0, 1].map(() => ({ palm: new V3(), fwd: new V3(0, 0, -1), up: new 
 const rigQ = new THREE.Quaternion(), toWorld = p => p.clone().applyQuaternion(rigQ).add(loco.pos);
 const turn = a => { const h = toWorld(headL); rigYaw += a; rigQ.setFromAxisAngle(Y, rigYaw); loco.pos.add(h.sub(toWorld(headL))); hand.forEach((_, i) => { loco.hands[i].last.sub(h2()).applyAxisAngle(Y, a).add(h2()); loco.hands[i].touching = false; }); loco.turned(a); loco.rebase(headL, handsL, toWorld); };
 const h2 = () => toWorld(headL);
-const bringMirror = (dist = 1.35) => {
-  const h = toWorld(headL), f = new V3(0, 0, -1).applyQuaternion(headQL).applyQuaternion(rigQ); f.y = 0; if (f.lengthSq() < .01) f.set(0, 0, -1); f.normalize();
-  world.placeMirror(h.x + f.x * dist, h.z + f.z * dist, Math.atan2(-f.x, -f.z)); avatar.refl.root.matrix.copy(world.reflMatrix); avatar.refl.root.matrixWorldNeedsUpdate = true;
-};
 const buzz = (i, a, ms) => { try { hand[i].source?.gamepad?.hapticActuators?.[0]?.pulse(a, ms); } catch {} };
 loco.onTap = (i, p, what) => { if (mode === 'menu') return; sfx.tap(i, p, what); buzz(i, .2 + p * .5, 28 + p * 30); };
 loco.onLand = v => { if (mode !== 'menu') sfx.tap(2, Math.min(1, v / 8), 'ground'); };
@@ -67,7 +79,6 @@ function readXR(frame) {
     H.want[2] = [3, 4, 5, 6].some(k => B[k]?.touched || B[k]?.pressed) ? .75 : .05 + sq * .2;
     const edge = k => { const d = !!B[k]?.pressed, was = H.prev[k]; H.prev[k] = d; return d && !was; };
     if (edge(4)) { setColour(colour + 1); sfx.pop(); buzz(i, .3, 25); }
-    if (edge(5)) { bringMirror(); sfx.pop(); buzz(i, .3, 25); }
     if (i === 0) { const x = gp.axes[2] ?? gp.axes[0] ?? 0; if (snapReady && Math.abs(x) > .7) { turn(-Math.sign(x) * Math.PI / 4); snapReady = false; } else if (Math.abs(x) < .35) snapReady = true; }
   }
   // a controller that has not reported yet just hangs by the player's side
@@ -134,20 +145,22 @@ function frame(now, xf) {
 }
 function tick(raw, xf) {
   U.uTime.value += raw; const vr = mode === 'vr';
-  if (vr) { if (!xf || !readXR(xf)) return; if (xrFirst) { xrFirst = false; loco.pos.set(-headL.x, BODY_H + .02 - headL.y, 0); rigYaw = 0; rigQ.identity(); loco.reset(headL, handsL, toWorld); const f = new V3(0, 0, -1).applyQuaternion(headQL); turn(-Math.atan2(-f.x, -f.z)); loco.pos.x -= toWorld(headL).x; loco.pos.z -= toWorld(headL).z; loco.reset(headL, handsL, toWorld); bringMirror(1.5); } }
+  if (vr) { if (!xf || !readXR(xf)) return; if (xrFirst) { xrFirst = false; loco.pos.set(-headL.x, BODY_H + .02 - headL.y, 0); rigYaw = 0; rigQ.identity(); loco.reset(headL, handsL, toWorld); const f = new V3(0, 0, -1).applyQuaternion(headQL); turn(-Math.atan2(-f.x, -f.z)); loco.pos.x -= toWorld(headL).x; loco.pos.z -= toWorld(headL).z; loco.reset(headL, handsL, toWorld); } }
   // big hitches are cut into small steps so the physics never tunnels
   const n = Math.ceil(raw / .018), dt = raw / n; for (let i = 0; i < n; i++) { if (!vr) readDesktop(dt, mode === 'menu'); simulate(dt); }
   rig.position.copy(loco.pos); rig.quaternion.copy(rigQ);
   if (!Number.isFinite(loco.pos.x + loco.pos.y + loco.pos.z)) { loco.pos.set(0, BODY_H - headL.y, 0); loco.reset(headL, handsL, toWorld); }
   avatar.real.head.visible = !vr && (mode === 'menu' || third);
-  avatar.refl.root.visible = world.inFront(headW) > 0; world.follow(headW); sfx.windSpeed(vr || mode === 'desktop' ? loco.vel.length() : 0);
+  avatar.refl.root.visible = world.inFront(headW) > 0; world.follow(headW);
   if (!vr) placeCamera(raw);
+  if (vr) world.computer.poke(avatar.tips); else if (mode === 'desktop') world.computer.hover(aimKey());
+  world.computer.update(raw);
   renderer.render(scene, camera);
 }
 function placeCamera(dt) {
   if (mode === 'menu') {
     const wide = innerWidth > 760, a = Math.sin(U.uTime.value * .22) * .42 + .22, R = wide ? 1.75 : 2.3; 
-    camT.set(headW.x + (wide ? .34 * Math.cos(a) : 0), wide ? .44 : .22, headW.z + (wide ? .34 * -Math.sin(a) * -1 : 0)); camP.set(headW.x + Math.sin(a) * R, .72, headW.z - Math.cos(a) * R); camera.position.copy(camP); camera.up.set(0, 1, 0);
+    camT.set(headW.x - (wide ? .34 * Math.cos(a) : 0), wide ? .44 : .22, headW.z - (wide ? .34 * Math.sin(a) : 0)); camP.set(headW.x - Math.sin(a) * R, .72, headW.z + Math.cos(a) * R); camera.position.copy(camP); camera.up.set(0, 1, 0);
   } else if (third) {
     const b = new V3(.32, .30, 1.75).applyEuler(new THREE.Euler(look.pitch * .8, look.yaw, 0, 'YXZ')); camP.copy(headW).add(b); camP.y = Math.max(.12, camP.y); camera.position.lerp(camP, 1 - Math.exp(-14 * dt)); camT.copy(headW).add(new V3(.2, .02, -1.2).applyEuler(new THREE.Euler(look.pitch, look.yaw, 0, 'YXZ')));
   } else { camera.position.copy(rigInv(headW)); camera.quaternion.copy(headQL); camera.updateMatrixWorld(); return; }
@@ -155,25 +168,29 @@ function placeCamera(dt) {
   camera.lookAt(camT); const m = new THREE.Matrix4().lookAt(camera.position, camT, Y); camera.quaternion.setFromRotationMatrix(m);
   rig.position.set(0, 0, 0); rig.quaternion.identity(); 
 }
+// the key under the crosshair (mouse captured) or under the cursor
+const ray = new THREE.Raycaster(), cursor = new THREE.Vector2();
+const aimKey = () => { camera.updateMatrixWorld(); if (document.pointerLockElement) cursor.set(0, 0); ray.setFromCamera(cursor, camera); return world.computer.pick(ray.ray.origin, ray.ray.direction); };
 const rigInv = p => p.clone().sub(rig.position).applyQuaternion(rigQ.clone().invert());
 
 /* ---------- shell ---------- */
 function setMode(m) {
-  sun.position.set(.4, .8, m === 'menu' ? -.55 : .35);
+  sun.position.set(.4, .8, m === 'menu' ? .55 : .35);
   mode = m; document.body.dataset.mode = m; camera.fov = 60; camera.updateProjectionMatrix();
-  if (m !== 'vr') { headL.set(0, 1.6, 0); rigYaw = 0; rigQ.identity(); look.yaw = look.pitch = 0; loco.pos.set(0, BODY_H - 1.6, 0); readDesktop(.001, m === 'menu'); loco.reset(headL, handsL, toWorld); m === 'menu' ? world.placeMirror(-1.25, 1.7, Math.PI - .25) : world.placeMirror(1.5, -2.3, -.5); avatar.refl.root.matrix.copy(world.reflMatrix); avatar.refl.root.matrixWorldNeedsUpdate = true; camera.position.set(0, .9, 1.8); }
-  sfx.windSpeed(0);
+  if (m !== 'vr') { headL.set(0, 1.6, 0); rigYaw = m === 'menu' ? Math.PI : 0; rigQ.setFromAxisAngle(Y, rigYaw); look.yaw = look.pitch = 0; loco.pos.set(m === 'menu' ? -1.7 : 0, BODY_H - 1.6, 0); readDesktop(.001, m === 'menu'); loco.reset(headL, handsL, toWorld); camera.position.set(0, .9, 1.8); }
 }
 $('vr').onclick = enterVR;
 $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); };
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
   if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyM') { bringMirror(1.6); sfx.pop(); } if (e.code === 'KeyC') { setColour(colour + 1); sfx.pop(); }
+  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyC') { setColour(colour + 1); sfx.pop(); }
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 let drag = false; const cv = renderer.domElement;
-cv.addEventListener('pointerdown', () => { drag = true; if (mode === 'desktop') cv.requestPointerLock?.()?.catch?.(() => {}); }); addEventListener('pointerup', () => drag = false);
+cv.addEventListener('pointermove', e => cursor.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2));
+document.addEventListener('pointerlockchange', () => document.body.classList.toggle('aim', !!document.pointerLockElement));
+cv.addEventListener('pointerdown', () => { const k = mode === 'desktop' && aimKey(); if (k) { world.computer.click(k); return; } drag = true; if (mode === 'desktop') cv.requestPointerLock?.()?.catch?.(() => {}); }); addEventListener('pointerup', () => drag = false);
 addEventListener('pointermove', e => { if (mode !== 'desktop' || !(drag || document.pointerLockElement)) return; look.yaw -= e.movementX * .0024; look.pitch = THREE.MathUtils.clamp(look.pitch - e.movementY * .0024, -1.35, 1.2); });
 addEventListener('resize', () => { if (renderer.xr.isPresenting) return; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
@@ -182,5 +199,5 @@ checkVR(); navigator.xr?.addEventListener?.('devicechange', checkVR);
 setMode('menu'); renderer.setAnimationLoop(frame); document.body.classList.add('ready');
 
 // test hooks: step the game by hand and look at it from anywhere
-window.game = { THREE, loco, avatar, world, renderer, scene, camera, hand, keys, look, U, setMode, setColour, bringMirror, enterVR, turn, headL, handsL, toWorld, get mode() { return mode; }, set manual(v) { manual = v; }, tick, headW,
+window.game = { THREE, loco, avatar, world, renderer, scene, camera, hand, keys, look, U, setMode, setColour, setRGB, enterVR, turn, headL, handsL, toWorld, get mode() { return mode; }, set manual(v) { manual = v; }, tick, headW,
   shot(p, t, fov = 40) { rig.position.set(0, 0, 0); rig.quaternion.identity(); camera.fov = fov; camera.updateProjectionMatrix(); camera.position.set(...p); camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(camera.position, new V3(...t), Y)); renderer.render(scene, camera); } };

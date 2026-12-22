@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createComputer } from './computer.js';
 const skyGLSL = `
 uniform sampler2D uNoise; uniform float uTime;
 const vec3 HORIZON = vec3(.62,.83,.93);
@@ -33,7 +34,7 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function createWorld(scene, U) {
+export function createWorld(scene, U, palette) {
   const refl = { value: new THREE.Matrix4() }, ident = { value: new THREE.Matrix4() };
   const S = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc }; // "only inside the mirror"
   const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 20), new THREE.ShaderMaterial({
@@ -79,7 +80,7 @@ export function createWorld(scene, U) {
   }
   // sign
   const c = document.createElement('canvas'); c.width = 1024; c.height = 256; const g = c.getContext('2d');
-  g.fillStyle = '#f4e4c1'; g.fillRect(0, 0, 1024, 256); g.fillStyle = '#3c2413'; g.textAlign = 'center'; g.font = '700 66px "Trebuchet MS", sans-serif'; g.fillText('Push off the ground to move', 512, 98); g.font = '600 50px "Trebuchet MS", sans-serif'; g.fillText('A / X  fur colour      B / Y  bring mirror', 512, 188);
+  g.fillStyle = '#f4e4c1'; g.fillRect(0, 0, 1024, 256); g.fillStyle = '#3c2413'; g.textAlign = 'center'; g.font = '700 66px "Trebuchet MS", sans-serif'; g.fillText('Push off the ground to move', 512, 98); g.font = '600 50px "Trebuchet MS", sans-serif'; g.fillText('Change your color at the computer', 512, 188);
   const st = new THREE.CanvasTexture(c); st.colorSpace = THREE.SRGBColorSpace; st.anisotropy = 4;
   const board = ex(rr(new THREE.Shape(), 1.0, .27, .04), .03, .01, wood); board.position.set(0, CY + H / 2 + .22, -.03); mirror.add(board);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(.94, .235), new THREE.MeshBasicMaterial({ map: st })); sign.position.set(0, CY + H / 2 + .22, .0115); mirror.add(sign);
@@ -92,8 +93,11 @@ export function createWorld(scene, U) {
     refl.value.set(1 - 2 * n.x * n.x, 0, -2 * n.x * n.z, 2 * d * n.x, 0, 1, 0, 0, -2 * n.x * n.z, 0, 1 - 2 * n.z * n.z, 2 * d * n.z, 0, 0, 0, 1);
     box.c.set(x - n.x * .012, CY, z - n.z * .012); box.yaw = yaw;
   };
+  // the mirror and the computer live here and never move
+  placeMirror(-.72, -2.3, .26);
+  const computer = createComputer(scene, { x: .78, z: -1.95, yaw: -.34, wood, dark, stencil: S, reflMatrix: refl.value, ex, rr, palette });
   return {
-    mirror, box, placeMirror, reflMatrix: refl.value, stencil: S,
+    mirror, computer, boxes: [box, ...computer.boxes], reflMatrix: refl.value, stencil: S,
     inFront: p => (p.x - mirror.position.x) * n.x + (p.z - mirror.position.z) * n.z,
     follow(p) { for (const m of [ground, rground]) m.position.set(Math.round(p.x), 0, Math.round(p.z)); U.uCenter.value.copy(p); },
   };

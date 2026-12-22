@@ -5,7 +5,7 @@ const PER = 12; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .055; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=2`).then(r => r.json()), fetch(`assets/${name}.bin?v=2`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=3`).then(r => r.json()), fetch(`assets/${name}.bin?v=3`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -19,7 +19,7 @@ const maskGLSL = `
 float sEll(vec2 p, vec2 c, vec2 r){ p=(p-c)/r; float k=length(p); return (k-1.)*min(r.x,r.y); }
 float sMin(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }`;
 const headMask = `
-  vec3 r = vRest; float ax = abs(r.x);
+  vec3 r = vRest; r.x /= 1.13; float ax = abs(r.x); // 1.13 = WIDE in tools/sculpt.mjs
   float skin = sEll(vec2(ax,r.y), vec2(.041,.020), vec2(.047,.046));
   skin = sMin(skin, sEll(vec2(ax,r.y), vec2(0.,-.060), vec2(.082,.054)), .03);
   skin = max(skin, r.z + .018);
@@ -27,12 +27,12 @@ const headMask = `
   skin = min(skin, ear);
   float mouthY = -.0735 + 3.2*ax*ax;
   float ink = (1.-smoothstep(.0012,.0034, abs(r.y-mouthY))) * (1.-smoothstep(.050,.056,ax)) * step(r.z,-.05);
-  ink = max(ink, (1.-smoothstep(.75,1.15,length((vec2(ax,r.y)-vec2(.0115,-.0355))/vec2(.0062,.0048)))) * step(r.z,-.1));
+  ink = max(ink, (1.-smoothstep(.75,1.15,length((vec2(ax,r.y)-vec2(.0115,-.0355))/vec2(.0062,.0048)))) * step(r.z,-.05));
   float ring = 1.-smoothstep(.030,.043, length(vec2(ax,r.y)-vec2(.0425,.016)));
-  float shade = 1. - .45*ring*step(r.z,-.03);`;
+  float shade = 1. - .12*ring*step(r.z,-.03);`;
 const bodyMask = `
   vec3 r = vRest;
-  vec2 bq = abs(vec2(r.x, r.y+.405))/vec2(.083,.150);
+  vec2 bq = abs(vec2(r.x, r.y+.405))/vec2(.104,.150);
   float skin = (pow(pow(bq.x,2.6)+pow(bq.y,2.6),1./2.6)-1.)*.08;
   skin = max(skin, r.z-.05);
   skin = min(skin, -vPalm);
@@ -102,7 +102,7 @@ export async function createAvatar(U, reflStencil) {
       const dir = b.clone().sub(a).normalize();
       // hinge that closes the digit onto the palm; the thumb folds across it
       const to = i < 2 ? n : n.clone().multiplyScalar(.75).addScaledVector(u, -.75);
-      return { a, b, axis: dir.clone().cross(to).normalize() };
+      return { a, b, tip: c.sub(b), axis: dir.clone().cross(to).normalize() };
     }),
     rest: null, curl: [.2, .2, .2],
   }));
@@ -116,30 +116,29 @@ export async function createAvatar(U, reflStencil) {
     const bm = new THREE.SkinnedMesh(body.g, furMaterial(false, U, stencil));
     bm.bindMode = 'detached'; bm.bind(skeleton, new M4()); bm.frustumCulled = false;
     const hm = new THREE.Mesh(head.g, furMaterial(true, U, stencil)); hg.add(hm);
-    const lids = [];
     for (const s of [1, -1]) {
       const c = v(head.meta.eye.c); c.x *= s;
-      const e = new THREE.Mesh(new THREE.SphereGeometry(head.meta.eye.r, 28, 20), eyeMaterial(gazeU, stencil)); e.position.copy(c);
-      const lid = new THREE.Mesh(new THREE.SphereGeometry(head.meta.eye.r + .0014, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ ...stencil }));
-      lid.position.copy(c); hg.add(e, lid); lids.push(lid);
+      const e = new THREE.Mesh(new THREE.SphereGeometry(head.meta.eye.r, 28, 20), eyeMaterial(gazeU, stencil)); e.position.copy(c); e.scale.z = .46; // flat, button-like eyes
+      hg.add(e);
     }
     root.add(bm, hg); root.traverse(o => { o.frustumCulled = false; if (stencil) o.renderOrder = 12; });
-    return { root, head: hg, lids };
+    return { root, head: hg };
   }
   const real = instance(null), refl = instance(reflStencil);
   refl.root.matrixAutoUpdate = false;
 
   /* ---- posing ---- */
   const mid = new V3(), tq = new Q(), t1 = new V3(), t2 = new V3(), t3 = new V3(), q1 = new Q(), q2 = new Q(), m1 = new M4(), m2 = new M4(), one = new V3(1, 1, 1);
-  const inv = new Q(), sway = new V3(), swayV = new V3(); let yaw = 0, blink = 2, gz = 0, first = true, T = 0;
+  const inv = new Q(), sway = new V3(), swayV = new V3(); let yaw = 0, gz = 0, first = true, T = 0;
   const gazeT = new THREE.Vector2(), shadow = Array.from({ length: 10 }, () => new THREE.Vector4(0, -9, 0, .1));
+  const tips = [new V3(), new V3()]; // index fingertips, world space
   const setBone = (i, p, q, d, s) => {
     const m = bones[i].matrixWorld.compose(p, q, one);
     if (d && Math.abs(s - 1) > 1e-3) { const k = s - 1; m2.set(1 + k * d.x * d.x, k * d.x * d.y, k * d.x * d.z, 0, k * d.x * d.y, 1 + k * d.y * d.y, k * d.y * d.z, 0, k * d.x * d.z, k * d.y * d.z, 1 + k * d.z * d.z, 0, 0, 0, 0, 1); m.multiply(m2); }
   };
 
   return {
-    real, refl, shadow, rig, arms, skeleton,
+    real, refl, shadow, rig, arms, skeleton, tips,
     /* hands[side] = { palm, fwd, up, curl:[index,outer finger,thumb] } in world space, side 0 = right */
     update(dt, headPos, headQuat, hands, vel) {
       T += dt;
@@ -194,20 +193,18 @@ export async function createAvatar(U, reflStencil) {
           setBone(b + 5 + i * 2, A, D1);
           setBone(b + 6 + i * 2, B, q2.copy(D1).multiply(q1.setFromAxisAngle(g.axis, cu * (i < 2 ? 1.6 : 1.0))));
         });
+        tips[ai].copy(a.dig[0].tip).applyMatrix4(bones[b + 6].matrixWorld);
         shadow[3 + ai * 3].set(E.x, E.y, E.z, .075); shadow[4 + ai * 3].set((E.x + W.x) / 2, (E.y + W.y) / 2, (E.z + W.z) / 2, .075);
         shadow[5 + ai * 3].set(H.palm.x, H.palm.y, H.palm.z, .085); si[ai].copy(S);
       });
-      shadow[0].set(headPos.x, headPos.y, headPos.z, .15); at(new V3(0, -.27, .07), t1); shadow[1].set(t1.x, t1.y, t1.z, .17);
-      at(new V3(0, -.47, .07), t1); shadow[2].set(t1.x, t1.y, t1.z, .16);
+      shadow[0].set(headPos.x, headPos.y, headPos.z, .15); at(new V3(0, -.27, .07), t1); shadow[1].set(t1.x, t1.y, t1.z, .18);
+      at(new V3(0, -.47, .07), t1); shadow[2].set(t1.x, t1.y, t1.z, .185);
 
-      // face: blinking and little glances
-      blink -= dt; if (blink < -.16) blink = 1.6 + Math.random() * 3.4;
-      const lidA = blink < 0 ? Math.sin(-blink / .16 * Math.PI) : 0;
+      // little glances
       gz -= dt; if (gz < 0) { gz = .7 + Math.random() * 2; gazeT.set((Math.random() - .5) * .3, (Math.random() - .5) * .16); }
       gazeU.uGaze.value.lerp(gazeT, 1 - Math.exp(-18 * dt));
       for (const I of [real, refl]) {
         I.head.matrix.compose(headPos, headQuat, one); I.head.matrixWorldNeedsUpdate = true;
-        for (const l of I.lids) { l.rotation.x = .62 - lidA * 2.05; l.material.color.copy(U.uSkin.value).multiplyScalar(.62); }
       }
     },
   };

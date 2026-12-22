@@ -40,101 +40,65 @@ const F = ARM, U = V(0, 0, -1), N = V(-.73 / Math.hypot(.68, .73), -.68 / Math.h
 const H = (f, u, n) => add(W, add(mul(F, f), add(mul(U, u), mul(N, n))));
 const finger = (f, u, n, df, du, dn, l1, l2, r0, r1, r2) => {
   const a = H(f, u, n), d = norm([df, du, dn]);
-  const d2 = norm([df, du * .7, dn + .22]);
+  const d2 = norm([df, du * .8, dn + .08]);
   const toW = v => add(mul(F, v[0]), add(mul(U, v[1]), mul(N, v[2])));
   const b = add(a, mul(toW(d), l1)), c = add(b, mul(toW(d2), l2));
   return { a, b, c, r0, r1, r2 };
 };
 const FINGERS = [ // two chunky fingers and a thumb (the thumb is always last)
-  finger(.090, .0245, 0, 1, .13, .06, .047, .040, .0225, .0212, .0190),
-  finger(.090, -.0245, 0, 1, -.13, .06, .046, .038, .0222, .0208, .0186),
-  finger(.030, .034, .006, .64, .76, .22, .042, .036, .0215, .0198, .0176),
+  finger(.088, .0262, 0, 1, .13, .04, .046, .038, .0238, .0232, .0222),
+  finger(.088, -.0262, 0, 1, -.13, .04, .045, .036, .0236, .0230, .0220),
+  finger(.030, .036, .004, .64, .76, .18, .042, .035, .0228, .0222, .0212),
 ];
 const THUMB = FINGERS.length - 1;
 
 /* ---------- body field ---------- */
 // constants hoisted out of the hot loop
-const TIP = H(.2, 0, 0), A1 = add(S, mul(ARM, L1 * .42)), A2 = add(E, mul(ARM, -.045)), F1 = add(E, mul(ARM, L2 * .32));
-const EL0 = add(E, [0, 0, .025]), EL1 = add(E, [.006, .002, .046]);
-const PADS = FINGERS.map(g => add(g.c, mul(N, .002))), KNUCK = FINGERS.map(g => add(g.a, mul(N, -.006)));
+const TIP = H(.2, 0, 0);
 function armField(x, y, z) {
-  const far = cone(x, y, z, S, TIP, 0, 0); if (far > .2) return far - .12;
-  let d = sph(x, y, z, S, .070);
-  d = smin(d, cone(x, y, z, S, A1, .066, .0565), .03);
-  d = smin(d, cone(x, y, z, A1, A2, .0565, .0445), .02);
-  d = smin(d, cone(x, y, z, A2, E, .0445, .0455), .02);
-  d = smin(d, cone(x, y, z, E, F1, .0455, .0535), .025);      // big forearms
-  d = smin(d, cone(x, y, z, F1, W, .0535, .0330), .03);
-  // elbow fur tuft (points back)
-  d = smin(d, cone(x, y, z, EL0, EL1, .028, .015), .03);
+  const far = cone(x, y, z, S, TIP, 0, 0); if (far > .22) return far - .13;
+  // plump, even arms: one long soft taper, no muscles
+  let d = sph(x, y, z, S, .080);
+  d = smin(d, cone(x, y, z, S, E, .078, .062), .05);
+  d = smin(d, cone(x, y, z, E, W, .062, .047), .05);
   // hand
   const q = sub([x, y, z], W), f = dot(q, F), u = dot(q, U), n = dot(q, N);
   if (f > -.05) {
-    const rf = Math.abs(f - .055) - .030, ru = Math.abs(u) - (.030 + .06 * clamp(f - .02, 0, .07)), rn = Math.abs(n) - .005;
-    const palm = Math.hypot(Math.max(rf, 0), Math.max(ru, 0), Math.max(rn, 0)) + Math.min(Math.max(rf, ru, rn), 0) - .0155;
-    d = smin(d, palm, .028);
+    const rf = Math.abs(f - .052) - .024, ru = Math.abs(u) - (.028 + .05 * clamp(f - .02, 0, .07)), rn = Math.abs(n) - .003;
+    const palm = Math.hypot(Math.max(rf, 0), Math.max(ru, 0), Math.max(rn, 0)) + Math.min(Math.max(rf, ru, rn), 0) - .0205;
+    d = smin(d, palm, .05);
     let fd = 9;
     for (let i = 0; i < FINGERS.length; i++) { const g = FINGERS[i];
-      let q1 = smin(cone(x, y, z, g.a, g.b, g.r0, g.r1), cone(x, y, z, g.b, g.c, g.r1, g.r2), .006);
-      q1 = smin(q1, sph(x, y, z, PADS[i], g.r2 - .0010), .008);   // fingertip pad
-      if (i < THUMB) q1 = smin(q1, sph(x, y, z, KNUCK[i], .0205), .008); // knuckle
-      fd = i < THUMB ? smin(fd, q1, .003) : smin(fd, q1, .006);
+      const q1 = smin(cone(x, y, z, g.a, g.b, g.r0, g.r1), cone(x, y, z, g.b, g.c, g.r1, g.r2), .003);
+      fd = smin(fd, q1, i < THUMB ? .004 : .012);
     }
-    d = smin(d, fd, .012);
-    d = smin(d, ell(f, u, n, [.045, .026, .012], [.030, .018, .014]), .014);  // thumb heel
+    d = smin(d, fd, .014);
   }
   return d;
 }
 function torsoField(x, y, z) {
-  let d = ell(x, y, z, [0, -.275, .078], [.132, .125, .096]);           // ribcage
-  d = smin(d, ell(x, y, z, [0, -.430, .066], [.121, .170, .104]), .06);  // tummy
-  d = smin(d, ell(x, y, z, [0, -.525, .070], [.112, .080, .096]), .05);  // rounded base, no legs
-  d = smin(d, cone(x, y, z, [0, -.125, .075], [.135, -.205, .078], .060, .062), .05); // traps
-  d = smin(d, cone(x, y, z, [0, -.10, .066], [0, -.2, .075], .062, .075), .04);  // neck
-  d = smin(d, ell(x, y, z, [.056, -.262, .008], [.062, .050, .034]), .03);     // pecs
-  d = smin(d, ell(x, y, z, [.075, -.30, .125], [.055, .09, .04]), .04);        // back muscles
-  d += .006 * Math.exp(-((x / .012) ** 2)) * sstep(.10, .16, z) * sstep(-.5, -.4, y); // spine groove
-  // stubby tail tuft
-  d = smin(d, cone(x, y, z, [0, -.535, .150], [0, -.520, .200], .024, .007), .03);
+  let d = ell(x, y, z, [0, -.275, .078], [.142, .135, .112]);           // chest
+  d = smin(d, ell(x, y, z, [0, -.420, .044], [.172, .168, .168]), .09);  // big round tummy
+  d = smin(d, ell(x, y, z, [0, -.505, .056], [.146, .100, .138]), .08);  // rounded base, no legs
+  d = smin(d, cone(x, y, z, [0, -.125, .075], [.125, -.205, .078], .068, .070), .07); // soft shoulders
+  d = smin(d, cone(x, y, z, [0, -.10, .066], [0, -.2, .075], .070, .085), .05);  // neck
   return d;
 }
 const bodyField = (x, y, z) => { x = Math.abs(x); return smin(torsoField(x, y, z), armField(x, y, z), .035); };
 
 /* ---------- head field ---------- */
-const EYE = V(.0425, .016, -.0700), EYE_R = .0315;
+const EYE = V(.0425, .016, -.0720), EYE_R = .0325;
+const WIDE = 1.13; // head width; the face paint in src/avatar.js uses the same number
 function headField(x, y, z) {
-  const ax = Math.abs(x);
+  const ax = Math.abs(x) / WIDE;
   let d = ell(ax, y, z, [0, .043, .045], [.116, .116, .124]);                    // cranium
   d = smin(d, ell(ax, y, z, [0, -.045, .045], [.098, .080, .092]), .05);          // back jaw
-  d = smin(d, ell(ax, y, z, [.044, -.022, -.036], [.058, .058, .048]), .03);       // cheeks
-  d = smin(d, ell(ax, y, z, [0, -.056, -.070], [.074, .047, .050]), .028);        // muzzle
-  d = smin(d, ell(ax, y, z, [0, -.090, -.050], [.055, .032, .044]), .025);        // chin
-  d = smin(d, cone(ax, y, z, [0, .0560, -.080], [.074, .0500, -.052], .0185, .0165), .022); // brow ridge
-  d = smin(d, ell(ax, y, z, [0, -.012, -.090], [.017, .030, .018]), .02);         // nose bridge
-  d = smin(d, ell(ax, y, z, [.011, -.032, -.113], [.017, .0125, .012]), .012);     // nose
-  d = smax(d, -sph(ax, y, z, [EYE[0], EYE[1], EYE[2] - .004], EYE_R + .0015), .008); // sockets
-  // nostrils
-  d = smax(d, -ell(ax, y, z, [.0115, -.036, -.126], [.0052, .0042, .008]), .004);
-  // mouth crease: gentle grin
-  if (z < -.02) {
-    const m = y - (-.0735 + 3.2 * ax * ax), e = sstep(.066, .052, ax);
-    d += .0055 * e * Math.exp(-((m / .0048) ** 2));
-    d -= .0022 * e * Math.exp(-(((m + .011) / .008) ** 2));                        // lower lip
-  }
+  d = smin(d, ell(ax, y, z, [0, -.034, -.022], [.100, .088, .080]), .05);         // face
+  d = smax(d, -(z + .078), .045);                                                 // ...pressed flat; nose and mouth are painted on
   // ears
   let ear = ell(ax, y, z, [.124, .022, .052], [.021, .043, .036]);
   ear = smax(ear, -ell(ax, y, z, [.143, .021, .040], [.016, .028, .024]), .008);
   d = smin(d, ear, .014);
-  // shaggy sideburns
-  d = smin(d, cone(ax, y, z, [.086, -.030, .030], [.119, -.066, .030], .030, .006), .022);
-  d = smin(d, cone(ax, y, z, [.080, -.058, .036], [.109, -.100, .044], .028, .006), .02);
-  d = smin(d, cone(ax, y, z, [.066, -.078, .052], [.086, -.124, .072], .026, .006), .02);
-  // messy swept-back mop, deliberately lopsided
-  for (const [a, b, r] of [
-    [[.006, .135, -.030], [.030, .180, -.034], .021], [[-.024, .136, -.012], [-.044, .178, .006], .021],
-    [[.024, .140, .016], [.050, .180, .040], .021], [[-.006, .146, .022], [-.012, .196, .052], .022],
-    [[-.036, .128, .050], [-.062, .158, .086], .021], [[.018, .134, .066], [.028, .172, .110], .021], [[-.006, .112, .110], [-.012, .134, .158], .021]])
-    d = smin(d, cone(x, y, z, a, b, r, .0045), .013);
   return d;
 }
 const all = (x, y, z) => Math.min(bodyField(x, y, z), headField(x, y, z));
@@ -266,7 +230,7 @@ function build(name, field, lo, hi, h, targetTris, skinned) {
 const part = process.argv[2], t0 = Date.now();
 const m = part === 'head'
   ? build('head', headField, [-.18, -.18, -.18], [.18, .23, .21], .004, 9000, false)
-  : build('body', bodyField, [-.756, -.88, -.12], [.756, -.02, .25], .0042, 17000, true);
+  : build('body', bodyField, [-.756, -.88, -.16], [.756, -.02, .25], .0042, 17000, true);
 
 const chunks = [], layout = {}; let off = 0;
 const push = (key, arr) => { const b = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength); chunks.push(b); layout[key] = { t: arr.constructor.name, o: off, n: arr.length }; off += b.length; const pad = (4 - off % 4) % 4; if (pad) { chunks.push(Buffer.alloc(pad)); off += pad; } };
@@ -276,7 +240,7 @@ push('position', new Float32Array(m.p)); push('normal', i8(m.n)); push('ao', u8(
 push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn));
 push('index', new Uint16Array(m.index));
 if (m.si.length) { push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
-const meta = { layout, eye: { c: EYE, r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
+const meta = { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
 writeFileSync(`assets/${part}.bin`, Buffer.concat(chunks));
 writeFileSync(`assets/${part}.json`, JSON.stringify(meta));
 console.log(part, 'bytes', off, 'in', ((Date.now() - t0) / 1000).toFixed(1) + 's');
