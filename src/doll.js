@@ -23,5 +23,8 @@ export function place(doll, x, side, pos, quat = q) {
   const no = x.y > NECK.y ? 1 : 0, w = no && !doll.twin?.[1] ? 0 : opened(doll, x.y), h = halfOf(doll, no, side), c = DOLL.parts[no].c; if (w >= 1) { quat.copy(h.q); return pos.copy(x).sub(c).applyQuaternion(h.q).add(h.pos); }
   middle(doll, no, A, quat); pos.copy(x).sub(c).applyQuaternion(quat).add(A); if (w > 0) { B.copy(x).sub(c).applyQuaternion(h.q).add(h.pos); pos.lerp(B, w); quat.slerp(h.q, w); } return pos;
 }
+// the jaw's edge on one side of the face, from the mouth to the throat: how far along (as jawS in src/flesh.js), then x y z
+export const SEAM = [[-.071, .031, -.071, -.071], [-.066, .071, -.062, -.066], [-.055, .094, -.062, -.055], [-.042, .106, -.062, -.042], [-.026, .113, -.062, -.026], [-.001, .117, -.062, -.001], [.013, .116, -.065, .013], [.035, .099, -.092, .002], [.060, .080, -.110, -.010], [.082, .056, -.126, -.020], [.095, .035, -.135, -.025], [.101, .010, -.140, -.028]];
+export function jawSkin(j) { const s = j.skin ??= { pos: new V3(), q: new Q(), vel: new V3(), no: 1 }; jawAt(j.doll, s.pos, s.q); s.pos.add(A.copy(JAWC).sub(HINGE).applyQuaternion(s.q)); s.vel.copy(j.a.vel); return s; } // the loose jaw as if it were a part, for flesh to hang on
 // a loose jaw: still on its hinge, or a thing of its own. A rest point x is now at pos + quat * (x - HINGE)
 export function jawAt(doll, pos, quat) { const j = doll.jaw; if (j.b) { quat.copy(j.b.q); return pos.copy(HINGE).sub(JAWC).applyQuaternion(quat).add(j.b.pos); } quat.copy(j.a.q).multiply(j.turn); return pos.copy(HINGE).sub(DOLL.parts[1].c).applyQuaternion(j.a.q).add(j.a.pos).add(A.copy(j.slip).applyQuaternion(j.a.q)); }

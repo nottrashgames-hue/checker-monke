@@ -1,5 +1,5 @@
 // Every sound is a recording: tools/sounds.py packs them into one file, cut up here by assets/sounds.json.
-const V = '?v=16', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
+const V = '?v=17', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
 let ac, master, bank, table, playing = []; const last = {}, R = Math.random;
 export function unlockAudio() {
   if (ac) { ac.resume(); return; }
@@ -36,6 +36,8 @@ export function gore(what, v, pan) {
   else if (what === 'break') { play('bone', v * 1.5, { pan, rate: .92 }); play('bone', v * .8, { pan, at: .035, rate: 1.2 }); play('tear', v * .7, { pan, at: .05 }); play('splat', v * .8, { pan, at: .10 }); }
   else if (what === 'jawbreak') { play('bone', v * 1.4, { pan, rate: 1.12 }); play('bone', v * .7, { pan, at: .06, rate: 1.3 }); play('tear', v * .6, { pan, at: .04, rate: 1.1 }); }
   else if (what === 'jawpop') { play('bone', v * 1.3, { pan }); play('rip', v, { pan, at: .03 }); play('squelch', v * .8, { pan, at: .10 }); }
+  else if (what === 'jawrip') { if (spaced('jaw', .11)) { play('rip', v * (.45 + R() * .3), { pan, rate: .95 + R() * .2 }); play('squelch', v * .5, { pan, at: .04 }); } }
+  else if (what === 'jawhinge') { play('bone', v * 1.4, { pan, rate: 1.05 }); play('tear', v * .7, { pan, at: .03 }); play('squelch', v * .7, { pan, at: .09 }); }
   else if (what === 'jawstretch') { if (spaced('jaw', .10)) { play('squelch', v * .6, { pan, rate: 1.1 }); if (R() < .4) play('rip', v * .45, { pan, at: .04 }); } }
   else if (what === 'jawsnap') { play('tear', v, { pan, rate: 1.1 }); play('splat', v * .8, { pan, at: .05 }); }
   else if (what === 'open') { play('rip', v * 1.3, { pan, rate: .85 }); play('tear', v * 1.1, { pan, at: .05, rate: .85 }); play('squelch', v * .9, { pan, at: .15, rate: .8 }); play('splat', v * .8, { pan, at: .3 }); }

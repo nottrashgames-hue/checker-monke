@@ -1,1 +1,1 @@
-{"layout":{"position":{"t":"Float32Array","o":0,"n":4950},"normal":{"t":"Int8Array","o":19800,"n":4950},"ao":{"t":"Uint8Array","o":24752,"n":1650},"color":{"t":"Uint8Array","o":26404,"n":4950},"fx":{"t":"Uint8Array","o":31356,"n":3300},"index":{"t":"Uint16Array","o":34656,"n":9897}}}
+{"layout":{"position":{"t":"Float32Array","o":0,"n":5370},"normal":{"t":"Int8Array","o":21480,"n":5370},"ao":{"t":"Uint8Array","o":26852,"n":1790},"color":{"t":"Uint8Array","o":28644,"n":5370},"fx":{"t":"Uint8Array","o":34016,"n":3580},"index":{"t":"Uint16Array","o":37596,"n":10734}}}

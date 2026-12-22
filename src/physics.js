@@ -1,7 +1,7 @@
 // Props you can hold, throw, stack, stand on and break. Pure simulation, no rendering, so it runs in Node for the tests.
 import RAPIER from 'rapier';
 import { Vector3 as V3, Quaternion as Q } from 'three';
-import { DOLL, DOLL_AT, FLOOR, HEADTOP, NECK, JAWC, HINGE, jawAt } from './doll.js';
+import { DOLL, DOLL_AT, FLOOR, HEADTOP, NECK, JAWC, HINGE, jawAt, jawSkin } from './doll.js';
 import { createBrain, stance, live, knock } from './npc.js';
 export { DOLL };
 
@@ -66,7 +66,7 @@ class Physics {
       if (j.max) doll.limits.push({ no: doll.joints.length - 1, a: doll.parts[j.a], b: doll.parts[j.b], max: j.max, rest: inB.clone().multiply(A.r0) });
     }
     EYES.forEach((at, k) => doll.eyes.push({ no: -1, eye: k, doll, a: doll.parts[1], b: null, at: [at, new V3(0, 0, .030)], state: 'in', tear: 0, rest: 0, long: 0, snap: .19, goo: 13, give: .30, pa: new V3(), pb: new V3() }));
-    doll.jaw = { no: -2, jaw: true, doll, a: doll.parts[1], b: null, at: [HINGE.clone().sub(DOLL.parts[1].c), HINGE.clone().sub(JAWC)], state: 'in', tear: 0, rest: 0, long: 0, snap: .17, goo: 22, give: .26, pa: new V3(), pb: new V3(), open: 0, roll: 0, vo: 0, vr: 0, turn: new Q(), slip: new V3(), way: Math.random() < .5 ? -1 : 1 };
+    doll.jaw = { no: -2, jaw: true, doll, a: doll.parts[1], b: null, at: [HINGE.clone().sub(DOLL.parts[1].c), HINGE.clone().sub(JAWC)], state: 'in', tear: 0, rest: 0, long: 0, snap: .25, goo: 24, give: .20, pa: new V3(), pb: new V3(), open: 0, roll: 0, vo: 0, vr: 0, turn: new Q(), slip: new V3(), way: Math.random() < .5 ? -1 : 1, front: 9, hinge: 0, drop: new V3() };
     if (mode) { const f = new V3(0, 0, -1).applyQuaternion(quat); doll.brain = createBrain(mode, pos, Math.atan2(-f.x, -f.z)); stance(doll.brain).forEach((w, i) => { const p = doll.parts[i]; p.body.setTranslation(w.pos, true); p.body.setRotation(w.q, true); this.refresh(p); }); }
     return doll.parts[0];
   }
@@ -88,19 +88,22 @@ class Physics {
     if (!p.doll || p.dead || power < .10 || (p.sore ?? -1) > this.time) return; p.sore = this.time + .16; this.onHurt?.(p, at, Math.min(1.2, power)); const b = p.doll.brain; if (b && power > .30) knock(b, .7 + power * 1.6); if (p.no === 1 && power > .62 && p.doll.jaw.state === 'in') { const l = d.copy(at).sub(p.pos).applyQuaternion(qa.copy(p.q).invert()); if (l.y < -.035 && l.z < -.02) this.unjaw(p.doll); } if (power > .98) this.crack(p, push);
   }
   /* ---- the jaw ----
-     A hard blow to the chin, or a pull, breaks it: then it hangs open. Pull on and it tears off, skin, teeth and all. */
-  unjaw(doll) { const j = doll.jaw; if (j.state !== 'in') return; j.state = 'broken'; j.vo = -9; j.vr = j.way * 4; if (doll.brain) knock(doll.brain, 9); this.gore('jawbreak', doll, j); }
+     A hard blow to the chin, or a pull, breaks it: then it hangs open. Pull on and the cheeks split from the corners of the
+     mouth, one hinge pops, then the other, the skin peels down round the throat, and last it hangs on strings that snap.
+     `front` is how far along its edge the tear has come (SEAM in doll.js). */
+  unjaw(doll, front = -.046) { const j = doll.jaw; if (j.state !== 'in' || doll.twin?.[1]) return; j.state = 'broken'; j.front = front; jawSkin(j); j.vo = -9; j.vr = j.way * 4; if (doll.brain) knock(doll.brain, 9); this.gore('jawbreak', doll, j); }
   loll(j, dt, held) { // hangs from what is left of its hinge, always wanting to point down
-    const g = a.set(0, -1, 0).applyQuaternion(qa.copy(j.a.q).invert()), to = held ? held.open : -.50 + Math.max(-.16, Math.min(.16, g.z * -.16)), tr = held ? held.roll : j.way * .17 + g.x * .12, k = held ? 500 : 130, c = held ? 34 : 10;
-    j.vo += ((to - j.open) * k - j.vo * c) * dt; j.vr += ((tr - j.roll) * k - j.vr * c) * dt; j.open = Math.max(-1.0, Math.min(.02, j.open + j.vo * dt)); j.roll = Math.max(-.45, Math.min(.45, j.roll + j.vr * dt)); j.turn.setFromAxisAngle(a.set(1, 0, 0), j.open).multiply(qa.setFromAxisAngle(a.set(0, 0, 1), j.roll)); j.slip.set(j.way * .005, -.007, -.002).multiplyScalar(Math.min(1, -j.open * 3));
+    const g = a.set(0, -1, 0).applyQuaternion(qa.copy(j.a.q).invert()), to = held ? held.open : -.50 + Math.max(-.16, Math.min(.16, g.z * -.16)), lim = .24 + .76 * Math.min(1, Math.max(0, (j.front + .06) / .075)), tr = (held ? held.roll : j.way * .17 + g.x * .12) + (j.hinge === 1 ? j.way * .20 : 0), k = held ? 500 : 130, c = held ? 34 : 10;
+    j.drop.lerp(held ? held.drop : b.set(0, -.005 * j.hinge, 0), 1 - Math.exp(-(held ? 12 : 5) * dt)); j.vo += ((Math.max(-lim, to) - j.open) * k - j.vo * c) * dt; j.vr += ((tr - j.roll) * k - j.vr * c) * dt; j.open = Math.max(-1.0, Math.min(.02, j.open + j.vo * dt)); j.roll = Math.max(-.45, Math.min(.45, j.roll + j.vr * dt)); j.turn.setFromAxisAngle(a.set(1, 0, 0), j.open).multiply(qa.setFromAxisAngle(a.set(0, 0, 1), j.roll)); j.slip.set(j.way * .005, -.007, -.002).multiplyScalar(Math.min(1, -j.open * 3)).add(j.drop);
   }
   chin(j, out) { const q = qb; jawAt(j.doll, out, q); return out.add(d.copy(CHIN).sub(HINGE).applyQuaternion(q)); }
   wrench(H, target, dt) {
     const j = H.eye, at = this.chin(j, new V3()), to = target.clone().sub(H.off0).sub(at), l = to.length(); H.off0.multiplyScalar(Math.exp(-2 * dt)); H.anchor.copy(at); this.pull = Math.max(this.pull, Math.min(1, l / .10)); if (j.a.dead) return;
     j.a.body.applyImpulseAtPoint(to.clone().multiplyScalar(Math.min(1, .10 / (l || 1)) * 60 * dt), at, true);
-    const v = target.clone().sub(H.off1).sub(j.a.pos).applyQuaternion(j.a.q.clone().invert()).sub(j.at[0]), c0 = CHIN.clone().sub(HINGE), wrap = x => Math.atan2(Math.sin(x), Math.cos(x)); j.held = { open: Math.max(-.95, Math.min(0, wrap(Math.atan2(v.y, -v.z) - Math.atan2(c0.y, -c0.z)))), roll: Math.max(-.4, Math.min(.4, v.x * 4)) };
-    if (j.state === 'in') { if (l > .050) this.unjaw(j.doll); return; } H.off1.multiplyScalar(Math.exp(-1.5 * dt)); j.sore = l > .075 ? (j.sore ?? 0) + dt : 0; if (Math.floor((j.creak ?? 0) / .22) !== Math.floor((j.creak = (j.creak ?? 0) + (l > .045 ? dt : 0)) / .22)) this.gore('jawstretch', j.doll, j); if (j.sore < .30) return;
-    const q = new Q(), o = jawAt(j.doll, new V3(), q), pos = JAWC.clone().sub(HINGE).applyQuaternion(q).add(o), p = this.make('jaw', JAW, pos, q, false); p.jaw = j; j.b = p; j.held = null; j.state = 'string'; j.tear = 1; j.rest = .02; p.body.setAngularDamping(3); p.body.setLinearDamping(.4);
+    const v = target.clone().sub(H.off1).sub(j.a.pos).applyQuaternion(j.a.q.clone().invert()).sub(j.at[0]), c0 = CHIN.clone().sub(HINGE), wrap = x => Math.atan2(Math.sin(x), Math.cos(x)); j.held = { open: Math.max(-.95, Math.min(0, wrap(Math.atan2(v.y, -v.z) - Math.atan2(c0.y, -c0.z)))), roll: Math.max(-.4, Math.min(.4, v.x * 4)), drop: v.clone().sub(c0.applyQuaternion(j.turn)).clampLength(0, .009 * j.hinge + .060 * Math.max(0, Math.min(1, (j.front - .012) / .10))) };
+    if (j.state === 'in') { if (l > .050) this.unjaw(j.doll, -.060); return; } H.off1.multiplyScalar(Math.exp(-1.5 * dt)); const was = j.front; j.front += dt * Math.max(0, Math.min(1, (l - .022) / .09)) * (was < .012 ? .058 : .080);
+    if (Math.floor(was / .009) !== Math.floor(j.front / .009)) this.gore('jawrip', j.doll, j); for (const [n, at] of [[1, -.010], [2, .022]]) if (j.hinge < n && j.front > at) { j.hinge = n; j.vr += j.way * (n === 1 ? 5 : -5); this.gore('jawhinge', j.doll, j); } if (j.front < .116) return;
+    const q = new Q(), o = jawAt(j.doll, new V3(), q), pos = JAWC.clone().sub(HINGE).applyQuaternion(q).add(o), p = this.make('jaw', JAW, pos, q, false); p.jaw = j; j.b = p; j.held = null; j.front = 9; j.state = 'string'; j.tear = 1; j.rest = Math.max(.02, this.ends(j)); p.body.setAngularDamping(3); p.body.setLinearDamping(.4);
     p.colliders.forEach(c => c.setCollisionGroups(GROUP.held)); H.prop = p; H.eye = null; H.la.copy(CHIN).sub(JAWC); H.rel.copy(target.quat).invert().multiply(q); H.hq.copy(H.rel).invert(); this.gore('jawpop', j.doll, j);
   }
   /* ---- torn down the middle ----
@@ -134,7 +137,7 @@ class Physics {
     p.colliders.forEach(c => c.setCollisionGroups(GROUP.held)); H.prop = p; H.eye = null; H.la.set(0, 0, 0); H.rel.copy(H.hq).invert(); H.rel.copy(target.quat ?? qa.identity()).invert().multiply(q); H.hq.copy(H.rel).invert(); this.gore('eyepop', e.doll, e);
   }
   eyeNear(palm, tip) { let best = null; for (const p of this.props) if (p.doll && p.no === 1) for (const e of p.doll.eyes) { if (e.state !== 'in' || e.a !== p) continue; const at = b.copy(e.at[0]).applyQuaternion(p.q).add(p.pos), d = Math.min(at.distanceTo(palm) - .012, tip ? at.distanceTo(tip) - .008 : 9); if (d < .030 && (!best || d < best.d)) best = { e, d, at: at.clone(), p }; }
-    for (const p of this.props) { const j = p.doll?.jaw; if (!j || j.a !== p || j.state !== 'in' && j.state !== 'broken') continue; const at = this.chin(j, new V3()), d = Math.min(at.distanceTo(palm) - .030, tip ? at.distanceTo(tip) - .012 : 9); if (d < .016 && (!best || d < best.d)) best = { e: j, d, at, p }; } return best; }
+    for (const p of this.props) { const j = p.doll?.jaw; if (!j || j.a !== p || j.state !== 'broken' && (j.state !== 'in' || p.doll.twin?.[1])) continue; const at = this.chin(j, new V3()), d = Math.min(at.distanceTo(palm) - .030, tip ? at.distanceTo(tip) - .012 : 9); if (d < .016 && (!best || d < best.d)) best = { e: j, d, at, p }; } return best; }
   // ball joints only bend so far: past that the two parts are turned back towards each other
   stiffen(doll, dt) {
     for (const { no, a: A, b: B, max, rest } of doll.limits) {
@@ -154,6 +157,10 @@ class Physics {
   // Both hands on one body: they only get as far apart as it lets them, at the pace its flesh gives. Without this the
   // hands and the flesh take turns overpowering each other, and your hands shake.
   resist(targets, dt) {
+    const raw = [targets[0].pos, targets[1].pos], at = this.resisted(targets, dt); this.shift ??= [new V3(), new V3()];
+    return at.map((p, i) => { const s = this.shift[i]; if (this.gap) { s.copy(p).sub(raw[i]); return p; } if (!this.holds[i]) { s.set(0, 0, 0); return p; } s.multiplyScalar(Math.exp(-7 * dt)); return s.lengthSq() < 1e-7 ? p : p.clone().add(s); }); // when the other hand lets go, this one eases back instead of leaping
+  }
+  resisted(targets, dt) {
     const [H, K] = this.holds, [p, q] = [targets[0].pos, targets[1].pos]; if (!H || !K || H.eye || K.eye || !H.prop.doll || H.prop === K.prop && !this.chest(H, K) || H.prop.lump !== K.prop.lump && !(this.apart > 0)) { this.gap = null; this.apart = 0; return [p, q]; }
     const want = p.distanceTo(q), have = H.anchor.distanceTo(K.anchor), one = H.prop.lump === K.prop.lump; if (want < 1e-3) return [p, q]; this.gap ??= { have, sep: Math.min(want, have) }; const g = this.gap; g.have += (have - g.have) * Math.min(1, dt * 22);
     if (one && (H.prop === K.prop || this.tearing(H, K))) { this.apart = .5; g.sep = want < g.sep ? want : Math.min(want, g.sep + dt * .34, g.have + .026); }
@@ -168,7 +175,7 @@ class Physics {
     if (H && K && !H.eye && !K.eye && H.prop !== K.prop && H.prop.doll && H.prop.lump === K.prop.lump) {
       const chain = this.between(H.prop, K.prop), want = targets[0].pos.distanceTo(targets[1].pos), have = H.anchor.distanceTo(K.anchor), over = want - have, doll = H.prop.doll;
       const j = chain.find(x => x.state === 'string') ?? chain.sort((x, y) => y.tear - x.tear || WEAK[y.no] - WEAK[x.no])[0];
-      if (j) { this.pull = Math.max(0, Math.min(1, (over - .03) / .25)); if (j.state === 'whole' && over > .06) { const was = j.tear; j.tear = Math.min(1, j.tear + dt * Math.min(1.7, .35 + (over - .05) * 5)); if (Math.floor(was * 5) !== Math.floor(j.tear * 5) || !was) this.gore('skin', doll, j); if (j.tear >= 1) this.unhinge(doll, j); } }
+      if (j) { this.pull = Math.max(0, Math.min(1, (over - .03) / .25)); j.yield = j.state === 'string' ? this.pull : 0; if (j.state === 'whole' && over > .06) { const was = j.tear; j.tear = Math.min(1, j.tear + dt * Math.min(1.7, .35 + (over - .05) * 5)); if (Math.floor(was * 5) !== Math.floor(j.tear * 5) || !was) this.gore('skin', doll, j); if (j.tear >= 1) this.unhinge(doll, j); } }
     }
     if (H && K && !H.eye && !K.eye && H.prop === K.prop && H.prop.doll) this.bend(H, K, targets, dt);
     for (const p of [...this.props]) if (p.doll && p.no === 0) { for (const j of p.doll.joints) if (j.state === 'string') this.stretch(p.doll, j, dt); for (const e of [...p.doll.eyes, p.doll.jaw]) if (e.state === 'string') this.stretch(p.doll, e, dt); const j = p.doll.jaw; if (j.state === 'broken') this.loll(j, dt, j.held); j.held = null; }
@@ -186,9 +193,9 @@ class Physics {
     j.link = this.world.createImpulseJoint(RAPIER.JointData.rope(3, ...j.at), j.a.body, j.b.body, true); j.link.setContactsEnabled(false); this.gore('pop', doll, j); // the slack rope only keeps the two from colliding
   }
   stretch(doll, j, dt) {
-    const l = this.ends(j); if (l > j.snap) { this.part(doll, j); return; } const over = l - j.rest; if (over <= 0) return;
-    const n = new V3().copy(j.pb).sub(j.pa).divideScalar(l), va = this.velocityAt(j.a, j.pa, new V3()), vb = this.velocityAt(j.b, j.pb, new V3()), apart = vb.sub(va).dot(n), neck = j.no === 0, J = Math.min((Math.min(over * .30 / dt, this.gap ? .35 : .9) + apart * .6) / (this.give(j.a, j.pa, n) + this.give(j.b, j.pb, n)), (j.goo ?? (neck ? 290 : GOO)) * dt); if (J > 0) { j.a.body.applyImpulseAtPoint(new V3().copy(n).multiplyScalar(J), j.pa, true); j.b.body.applyImpulseAtPoint(new V3().copy(n).multiplyScalar(-J), j.pb, true); }
-    if (over > .015) { const was = j.rest; j.rest = Math.min(l - .015, j.rest + dt * (j.give ?? (neck ? .24 : .38))); /* the spine slides out slowly */ if (Math.floor(was / .035) !== Math.floor(j.rest / .035)) this.gore(j.jaw ? 'jawstretch' : j.eye === undefined ? 'stretch' : 'eyestretch', doll, j); } // flesh gives slowly and never goes back
+    const l = this.ends(j); if (l > j.snap) { this.part(doll, j); return; } const over = l - j.rest; if (over <= 0 && !j.yield) return;
+    const n = new V3().copy(j.pb).sub(j.pa).divideScalar(l), va = this.velocityAt(j.a, j.pa, new V3()), vb = this.velocityAt(j.b, j.pb, new V3()), apart = vb.sub(va).dot(n), neck = j.no === 0, J = Math.min((Math.min(over * .30 / dt, this.gap ? .35 : .9) + apart * .6) / (this.give(j.a, j.pa, n) + this.give(j.b, j.pb, n)) * (over > 0 ? 1 : 0), (j.goo ?? (neck ? 290 : GOO)) * dt); if (J > 0) { j.a.body.applyImpulseAtPoint(new V3().copy(n).multiplyScalar(J), j.pa, true); j.b.body.applyImpulseAtPoint(new V3().copy(n).multiplyScalar(-J), j.pb, true); }
+    const y = j.yield ?? 0; j.yield = 0; if (over > .015 || y) { const was = j.rest; j.rest = Math.max(was, Math.min(l - (over > .015 ? .015 : .015 - .030 * y), was + dt * (j.give ?? (neck ? .24 : .38)) * (over > .015 ? 1 : y))); /* and it gives for as long as you pull, however light the body */ /* the spine slides out slowly */ if (Math.floor(was / .035) !== Math.floor(j.rest / .035)) this.gore(j.jaw ? 'jawstretch' : j.eye === undefined ? 'stretch' : 'eyestretch', doll, j); } // flesh gives slowly and never goes back
   }
   part(doll, j, what = 'snap') {
     if (j.eye !== undefined || j.jaw) { j.state = 'gone'; j.b.free = .3; this.gore(j.jaw ? 'jawsnap' : 'eyesnap', doll, j); return; }

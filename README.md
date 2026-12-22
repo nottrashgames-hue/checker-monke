@@ -11,7 +11,7 @@ A WebXR ape game with arm-swing locomotion on an endless light/dark green checke
 | Hold a ragdoll in two places and pull | Rips it apart (skin, flesh, then bone) |
 | Hold both sides of a ragdoll's or NPC's chest and pull | Tears it slowly in half, up through the head |
 | Hit a ragdoll or NPC | Bruises; a very hard hit breaks an arm, a hard one on the chin breaks the jaw |
-| Grip the chin and pull | Breaks the jaw, then rips it off |
+| Grip the chin and pull | Breaks the jaw, splits the cheeks, pops each hinge, then rips it off (the tongue stays behind) |
 | Hold one arm bone with both hands and bend | Snaps it |
 | Grip right on an eye and pull | Pulls the eye out |
 | Push a held thing into the ground | Lifts you up |

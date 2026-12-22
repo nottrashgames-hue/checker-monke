@@ -1,6 +1,6 @@
 // How torn flesh looks: the peeling skin edge, the wounds that close each cut, wet meat, bone and blood.
 import * as THREE from 'three';
-const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=16';
+const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=17';
 const T = { Float32Array, Int8Array, Uint8Array, Uint16Array };
 
 export async function loadFlesh() {
@@ -16,13 +16,19 @@ export async function loadFlesh() {
 /* uTorn, one per joint (neck; right shoulder, elbow, wrist; left): x skin torn 0..1, y metres stretched or -1 once it is
    off, z how far blood has soaked in, w how close to snapping */
 const tearGLSL = J => `
-  uniform vec4 uTorn[7], uRip, uBroke;
+  uniform vec4 uTorn[7], uRip, uBroke; uniform vec2 uJaw;
   float opened(float y){ return uRip.y*(1.-smoothstep(uRip.x-.10, uRip.x+.012, y)); }
   float jawF(vec3 p){ float x = min(.060, abs(p.x)/1.13), a = p.y+.0735-3.2*x*x, b = p.z-.012-(p.y+.075)*.62, h = max(.016-abs(a-b),0.)/.016; return max(a,b)+h*h*.004; } // the jaw's edge, as in tools/cut.mjs
+  // how far along the jaw's edge a point lies: from the mouth over the cheeks to the hinge (.012), then down round the throat (.10); one side gives first
+  float jawS(vec3 p){ return p.z + 2.*max(0., -.075-p.y) - uJaw.y*.012*clamp(p.x/.03, -1., 1.); }
+  float jawOpen(vec3 p){ if (uRip.w < .5) return 0.; float o = 1.-smoothstep(uJaw.x-.012, uJaw.x+.004, jawS(p));
+    return uRip.y > .5 && uRip.z > .5 && p.x < 0. ? max(o, smoothstep(-.15, -.08, uRip.x)) : o; } // a loose jaw stays with the right half of a split head, and tears off the left
+  float throat(vec3 p){ return smoothstep(.004,.022,p.y+.120-.42*(p.z-.05)); } // the neck's edge stays put
+  float jIn = 0.; // how far inside the flesh, for the wound's own surface
   float frayed(float x){ return .5 + .22*sin(x*95.) + .16*sin(x*223.+1.7) + .12*sin(x*431.+.6); }
   // the edges of the two big wounds draw back from each other. in: how far inside the flesh
   vec3 lips(vec3 p, float side, float piece, float in_){ float e = exp(-in_/.010); if (piece > 4.5 ? uRip.z > .5 : piece < .5) p.x += side * opened(p.y) * exp(-abs(p.x)/.018) * e * (.002+.014*frayed(p.y+p.z*.7));
-    if (uRip.w > .5 && piece > 4.5) { float f = exp(-abs(jawF(p))/.011) * e * frayed(p.x*.8+p.z*.5) * smoothstep(.004,.022,p.y+.120-.42*(p.z-.05)); /* the neck's edge stays put */ p.y += piece > 5.5 ? -.006*f : f*(.005+.012*(1.-smoothstep(-.06,-.02,p.z))); } return p; }
+    if (uRip.w > .5 && piece > 4.5) { float f = exp(-abs(jawF(p))/.011) * e * frayed(p.x*.8+p.z*.5) * throat(p) * jawOpen(p); p.y += piece > 5.5 ? -.006*f : f*(.005+.012*(1.-smoothstep(-.06,-.02,p.z))); } return p; }
   const vec3 jN[7] = vec3[7](${J.map(j => f3(j.n))}); const vec3 jU[7] = vec3[7](${J.map(j => f3(j.u))}); const vec3 jV[7] = vec3[7](${J.map(j => f3(j.v))});
   const vec3 jA[7] = vec3[7](${J.map(j => f3(j.mid[0]))}); const vec3 jB[7] = vec3[7](${J.map(j => f3(j.mid[1]))}); const vec2 jR[7] = vec2[7](${J.map(j => `vec2(${j.size.map(x => x.toFixed(4))})`)});
   float jag(float x, float s){ x = fract(x + s); return abs(x - .5) * 2.; }
@@ -41,14 +47,17 @@ const tearGLSL = J => `
 /* uRip: x how far up the split down the middle has come (rest height), y whether there is one, z whether it takes the head
    along, w whether the jaw has come loose. uBroke: which arm bones are snapped (right upper, right lower, left ...) */
 const bendGLSL = `
-  mat4 bm(float b, vec3 p, float side, float piece){
-    if (piece > 5.5 && uRip.w > .5) return getBoneMatrix(42.);
+  mat4 bone(float b, vec3 p, float side){
     if (b > 1.5 && b < 29.5 || b > 31.5) { float r = p.x > 0. ? 0. : 1., b0 = 2.+14.*r, k = b > 31.5 ? 0. : mod(b-2.,14.), t = dot(vec3(abs(p.x),p.yz) - vec3(.142,-.215,.072), vec3(.6816,-.7317,0.));
       if (k < .5 && uBroke[int(r)*2] > .5) { float w = smoothstep(.143,.167,t); return getBoneMatrix(b0)*(1.-w) + getBoneMatrix(32.+r)*w; }
       if (k > .5 && k < 3.5 && uBroke[int(r)*2+1] > .5) { float w = smoothstep(.454,.476,t); return getBoneMatrix(b0+2.)*(1.-w) + getBoneMatrix(b0+3.)*w; } // a snapped bone kinks sharply
       return getBoneMatrix(b); }
     float k = b < .5 ? 0. : b < 1.5 ? 1. : b < 30.5 ? 2. : 3.; if (uRip.y < .5 || k > 1.5 && uRip.z < .5) return getBoneMatrix(b);
-    float w = opened(p.y); return w <= 0. ? getBoneMatrix(b) : getBoneMatrix(b)*(1.-w) + getBoneMatrix((side > 0. ? 34. : 38.) + k)*w; }`;
+    float w = opened(p.y); return w <= 0. ? getBoneMatrix(b) : getBoneMatrix(b)*(1.-w) + getBoneMatrix((side > 0. ? 34. : 38.) + k)*w; }
+  // where the jaw has not torn loose yet its skin still hangs together with the face, and stretches
+  mat4 bm(float b, vec3 p, float side, float piece){
+    if (uRip.w < .5 || piece < 4.5) return bone(b, p, side); float g = exp(-abs(jawF(p))/.022 - jIn/.012) * (1.-jawOpen(p)), n = .5*throat(p), k = piece > 5.5 ? 1.-(1.-n)*g : n*g;
+    return k <= .001 ? bone(b, p, side) : k >= .999 ? getBoneMatrix(42.) : bone(b, p, side)*(1.-k) + getBoneMatrix(42.)*k; }`;
 
 // light on anything wet: soft red light through the flesh, a tight and a broad shine, and the sky mirrored at the edges
 export const wetGLSL = `
@@ -59,18 +68,18 @@ export const wetGLSL = `
 const HIDE = 'gl_Position = vec4(2.,2.,2.,1.); return;';
 
 export function woundMaterial(F, U, stencil) {
-  return new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...F.tex, uTorn: U.uTorn, uRip: U.uRip, uBroke: U.uBroke, uNoise: U.uNoise, uTime: U.uTime }, ...stencil, vertexShader: `
+  return new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...F.tex, uTorn: U.uTorn, uRip: U.uRip, uBroke: U.uBroke, uJaw: U.uJaw, uNoise: U.uNoise, uTime: U.uTime }, ...stencil, vertexShader: `
     #include <skinning_pars_vertex>
     attribute vec4 aG, cut; attribute float flank; ${F.glsl} ${F.bend} varying vec2 vUv; varying vec3 vN, vV; varying vec4 vK; varying float vTh; uniform float uTime;
     mat4 blend(vec4 si, vec4 w){ return bm(si.x,position,flank,aG.w)*w.x + bm(si.y,position,flank,aG.w)*w.y + bm(si.z,position,flank,aG.w)*w.z + bm(si.w,position,flank,aG.w)*w.w; }
     void main(){ int j = int(cut.x+.5); vec4 T = uTorn[j]; float tag = aG.y, u = aG.z, side = aG.x; if (tag > 4.5 ? (tag < 6. ? uRip.y < .5 || aG.w > 4.5 && uRip.z < .5 || aG.w > 5.5 && uRip.w > .5 : uRip.w < .5) : T.x <= 0.) { // whole joints only: hiding part of a wound would drag its triangles across the view
         ${HIDE} }
-      vec3 p = position, W, nn = normal; vK = vec4(tag, u, T.w, T.y < 0. ? 1. : 0.); vTh = cut.z; vUv = uv; float tw = float(j)*1.9 + side*2.6; if (tag < 3.5) vUv = mat2(cos(tw),sin(tw),-sin(tw),cos(tw))*(uv-.5)+.5; else vUv.x += float(j)*.37;
+      vec3 p = position, W, nn = normal; if (tag > 6.) { jIn = uv.x; vec3 C = side > .5 ? vec3(0.,-.045,-.020) : vec3(0.,-.088,-.040); p = C + (p-C)*(.84+.16*jawOpen(position)); } /* tucked well inside until the skin over it splits */ vK = vec4(tag, u, T.w, T.y < 0. ? 1. : 0.); vTh = cut.z; vUv = uv; float tw = float(j)*1.9 + side*2.6; if (tag < 3.5) vUv = mat2(cos(tw),sin(tw),-sin(tw),cos(tw))*(uv-.5)+.5; else vUv.x += float(j)*.37;
       if (tag < 1.5) p = peel(p, vec4(cut.xyz, 0.));
       if (tag > 4.5 && tag < 6. && u < 2.5) { vec2 C = u < .5 ? vec2(-.36,.07) : u < 1.5 ? vec2(-.018,.06) : vec2(-.098,-.048); p.yz = C + (p.yz-C)*(.94+.06*smoothstep(0.,.06,opened(p.y))); } // keep well inside until it opens
-      if (tag > 4.5) { p = lips(p, flank, aG.w, uv.x); vK = vec4(tag, uv, u); vTh = p.y; vUv = tag > 6. ? p.xz*7. : p.zy*6.; } else if (j == 0) p = lips(p, flank, aG.w, 0.);
+      if (tag > 4.5) { p = lips(p, flank, aG.w, uv.x); vK = vec4(tag, uv, u); vTh = p.y; vUv = tag > 6. ? vec2(p.x*7. + p.z*2., (p.y+p.z)*6.) : p.zy*6.; } else if (j == 0) p = lips(p, flank, aG.w, 0.);
       if (tag > 3.5 && tag < 4.5 && T.x >= 1.) { // the sleeve, pulled out between two halves that no longer share a bone
-        float b0 = j < 4 ? 2. : 16.; int k = (j-1) % 3; float ba = j==0||k==0 ? 0. : k==1 ? (j < 4 ? 32. : 33.) : b0+3., bb = j==0 ? 30. : k==0 ? b0 : k==1 ? b0+1. : b0+4.; mat4 A = getBoneMatrix(ba), B = getBoneMatrix(bb);
+        float b0 = j < 4 ? 2. : 16.; int k = (j-1) % 3; float ba = j==0||k==0 ? 0. : k==1 ? (j < 4 ? 32. : 33.) : b0+3., bb = j==0 ? 30. : k==0 ? b0 : k==1 ? b0+1. : b0+4.; float hs = j==0 ? flank : j < 4 ? 1. : -1.; mat4 A = bm(ba, jA[j], hs, 0.), B = bm(bb, jB[j], hs, 0.); // on a body torn in two, the half this arm hung from
         vec3 mid = mix(jA[j], jB[j], j==0 ? u : .5), n = jN[j], rad = (p-mid) - n*dot(p-mid,n); vec3 ca = (A*vec4(jA[j]-n*.012,1.)).xyz, cb = (B*vec4(jB[j]+n*.012,1.)).xyz;
         if (T.y >= 0.) { float s = T.y/.05, m = pow(sin(3.14159*u), .8), thin = 1. - (1.-1./sqrt(1.+s*1.5))*m; vec3 c = mix(ca, cb, u) - vec3(0.,.04,0.)*m*min(1.,s*.2)*T.w; vec3 rr = mix(mat3(A)*rad, mat3(B)*rad, u); W = c + rr*thin*(1.+.10*sin(vTh*6.+u*9.)*m); nn = rr; }
         else { bool a = u < .52; float t = a ? u*2. : (1.-u)*2.; mat4 M = a ? A : B; float L = .012 + .055*ragged(vTh, float(j)+side*4.); vec3 q = (a ? jA[j] : jB[j]) + rad*(1.-.30*t*t) + n*(a?1.:-1.)*(t*L-.010); W = (M*vec4(q,1.)).xyz; W.y -= .030*t*t; nn = mat3(M)*(rad + n*(a?1.:-1.)*.02); vK.z = t; }
@@ -82,7 +91,8 @@ export function woundMaterial(F, U, stencil) {
       float film = texture2D(uNoise, vec2(vUv.x*2.3, vUv.y*1.1 + uTime*.035)).r;
       if (vK.x > 4.5) { // the split body: skin, fat, meat, and a wet hollow with bone in its wall
         float d = vK.y, deep = vK.z, zone = floor(vK.w+.5), a = texture2D(uNoise, vUv*.9).r, b = texture2D(uNoise, vUv*2.7+.3).r; vec4 m = texture2D(uFibreN, vUv*.55); vec3 fib = texture2D(uFibre, vUv*.55).rgb, meat = texture2D(uWound, vUv*.42+.21).rgb; d += (b-.5)*.0022;
-        if (vK.x > 6.) { c = mix(vec3(.62,.27,.22), vec3(.38,.028,.030)*(.7+.7*fib.r), smoothstep(.0008,.0030,d)); c = mix(c, vec3(.34,.055,.055)*(.65+.6*a), smoothstep(.008,.018,d)); c = mix(c, vec3(.035,.002,.004), smoothstep(.030,.052,d)*.92); ao = mix(1.,.35,smoothstep(.01,.05,d)); }
+        if (vK.x > 6.) { vec4 m2 = texture2D(uFibreN, vUv*vec2(1.7,.8)+.4); vec3 f2 = texture2D(uFibre, vUv*vec2(1.7,.8)+.4).rgb, chunk = texture2D(uWound, vUv*.8+.13).rgb; float lumpy = smoothstep(.40,.62,a+(m2.b-.5)*.5);
+          c = mix(vec3(.62,.27,.22), vec3(.70,.44,.17)*(.7+.5*b), smoothstep(.0006,.0014,d)); c = mix(c, mix(f2*vec3(.95,.55,.52), chunk*1.05, lumpy), smoothstep(.0026,.0046,d+(m2.b-.5)*.003)); c *= mix(.45, 1.15, smoothstep(.15,.65,m2.b)); c = mix(c, vec3(.60,.42,.30), smoothstep(.70,.78,b)*.45*smoothstep(.004,.008,d)); c = mix(c, vec3(.030,.001,.003), smoothstep(.034,.052,d)*.94); ao = mix(1.,.30,smoothstep(.012,.050,d)); m = mix(m, m2, .7); }
         else if (zone > 2.5) { c = mix(vec3(.80,.68,.50), vec3(.60,.42,.26), b*.6); c = mix(c, vec3(.30,.012,.012), smoothstep(.42,.60,a+(b-.5)*.5)*.85); gloss = .7; ao = .92; }
         else { c = mix(vec3(.62,.27,.22), vec3(.74,.50,.17)*(.8+.4*b), smoothstep(.0010,.0018,d)); c = mix(c, meat*1.05, smoothstep(.0055,.0070,d));
           if (zone > .5 && zone < 1.5 && vTh > -.030) { float s = smoothstep(.0072,.0080,d)*(1.-smoothstep(.0125,.0135,d))*smoothstep(-.030,-.015,vTh); c = mix(c, mix(vec3(.84,.74,.56), vec3(.52,.20,.14), smoothstep(.50,.68,texture2D(uNoise,vUv*9.).r)*.7), s); gloss = 1.-.4*s; }

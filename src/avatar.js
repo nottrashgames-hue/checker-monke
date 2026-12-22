@@ -6,7 +6,7 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=16`).then(r => r.json()), fetch(`assets/${name}.bin?v=16`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=17`).then(r => r.json()), fetch(`assets/${name}.bin?v=17`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -88,14 +88,14 @@ export function furMaterial(head, U, stencil, scan, torn) {
           float wide = T.x*.045 + soak*.060; gore = max(gore, 1.-smoothstep(wide*.55, wide+.004, d + (blot-.5)*(.03+.07*soak) + (f-.5)*.022));
           bool limb = j > 0 && dot(q, jN[j]) > 0.; float below = limb ? max(0., dot(q, vec3(vRest.x > 0. ? .6816 : -.6816, -.7317, 0.)) - .02) : jA[j].y - vRest.y, side = limb ? 0. : length(q.xz) - R*1.05, lane = limb ? (q.x*.7317 + q.y*(vRest.x > 0. ? .6816 : -.6816))*2.4 + q.z*2.1 : q.x*2.6 + q.z*2.2, drip = textureLod(uNoise, vec2(lane, .37 + float(j)*.21 + below*.22), 1.).r; gore = max(gore, step(.001,soak) * smoothstep(.0,.05, drip - .43 - below*.42/(.20+soak*2.2) - max(0.,side)*4. + (f-.5)*.10) * smoothstep(-.02,.0,below)); soaked = max(soaked, soak); }
         if (uRip.y > .5) { float w = opened(vRest.y); soaked = max(soaked, w*.7); if (abs(vRest.x) < .14 ${head ? '&& uRip.z > .5' : ''}) gore = max(gore, w*(1.-smoothstep(.018,.040, abs(vRest.x) + (fleck-.5)*.09 + (f-.5)*.012))); }
-        ${head ? 'if (uRip.w > .5) { soaked = max(soaked, .5); gore = max(gore, 1.-smoothstep(.006,.018, abs(jawF(vRest)) + (fleck-.5)*.030 + (f-.5)*.010)); }' : ''}
+        ${head ? 'if (uRip.w > .5) { soaked = max(soaked, .5); float jo = jawOpen(vRest), jd = abs(jawF(vRest)), near = 1.-smoothstep(.0,.034, jawS(vRest)-uJaw.x); gore = max(gore, max(jo, near*.55*step(.45,f+.25*fleck)) * (1.-smoothstep(.006,.018, jd + (fleck-.5)*.030 + (f-.5)*.010))); c = mix(c, vec3(.46,.12,.11)*(.7+.6*f), near*(1.-jo)*(1.-smoothstep(.0,.022,jd))*.75); }' : ''}
         gore = max(gore, smoothstep(.655,.675,fleck + .02*soaked)*soaked);
         c = mix(c, mix(vec3(.055,.001,.002), vec3(.30,.010,.009), smoothstep(.15,.85,f)*.75+.25*fleck), gore*.97); }
         ` : head ? '' : `
         float hb = uBlood[vRest.x > 0. ? 0 : 1]; if (hb > 0.) { float reach = dot(vec3(abs(vRest.x), vRest.yz) - vec3(.5646,-.6687,.072), vec3(.6816,-.7317,0.)); float b2 = texture2D(uNoise, vFp.xy*2.3+vFp.z*1.7).r;
           gore = smoothstep(1.-hb*1.05, 1.18-hb*1.05, smoothstep(-.10,.05,reach)*.75 + (b2-.5)*1.3 + (f-.5)*.3) * smoothstep(-.12,-.02,reach); c = mix(c, vec3(.24,.006,.007), gore*.92); }`}
       { float sp = vHurt.x, wetb = step(.02,sp) * max(smoothstep(.43,.50, sp + (fb-.5)*.50 + (fk-.5)*.30 + (f-.5)*.12), smoothstep(.585,.625,fk)*smoothstep(.04,.22,sp)); c = mix(c, mix(vec3(.085,.001,.003), vec3(.29,.009,.009), smoothstep(.2,.9,f)*.7+.3*fk), wetb*.96); gore = max(gore, wetb); } // whatever blood has landed here
-      ${torn ? `{ bool lip = uRip.y > .5 && abs(vRest.x) < .03 && opened(vRest.y) > .02 ${head ? '|| uRip.w > .5 && abs(jawF(vRest)) < .02' : ''}; for (int j=0;j<7;j++) if (uTorn[j].x > 0. && (j == 0 || (vRest.x > 0.) == (j < 4)) && abs(dot(vRest - ${head ? 'jB' : 'jA'}[j], jN[j])) < .05) lip = true; inside = !gl_FrontFacing && lip; if (inside) { c = vec3(.17,.006,.006); gore = 1.; } } // the raw underside of a torn edge; anywhere else a back only shows when a twist folds the skin, and that is still fur\n` : ''}
+      ${torn ? `{ bool lip = uRip.y > .5 && abs(vRest.x) < .03 && opened(vRest.y) > .02 ${head ? '|| jawOpen(vRest) > .02 && abs(jawF(vRest)) < .02' : ''}; for (int j=0;j<7;j++) if (uTorn[j].x > 0. && (j == 0 || (vRest.x > 0.) == (j < 4)) && abs(dot(vRest - ${head ? 'jB' : 'jA'}[j], jN[j])) < .05) lip = true; inside = !gl_FrontFacing && lip; if (inside) { c = vec3(.17,.006,.006); gore = 1.; } } // the raw underside of a torn edge; anywhere else a back only shows when a twist folds the skin, and that is still fur\n` : ''}
       if (cupM > 0.) { c = mix(c, cupC, cupM); gore = max(gore, cupM); }
       float a = mix(.30,1.,vAo); c *= mix(vec3(a*a), vec3(1.), a) ;
       diffuseColor.rgb = c; gFuzz = (1.-sk*.6)*(.55+.9*f)*(1.-gore*.9); gGore = gore; f0 = f;`)
