@@ -60,8 +60,8 @@ const TIP = H(.2, 0, 0);
 function armField(x, y, z) {
   const far = cone(x, y, z, S, TIP, 0, 0); if (far > .22) return far - .13;
   // plump, even arms: one long soft taper, no muscles
-  let d = sph(x, y, z, S, .080);
-  d = smin(d, cone(x, y, z, S, E, .078, .054), .04);
+  let d = sph(x, y, z, S, .072);
+  d = smin(d, cone(x, y, z, S, E, .071, .054), .04);
   d = Math.min(d, cone(x, y, z, E, W, .054, .039)); // same radius at the joint, so no blend: blending swells the elbow
   // hand
   const q = sub([x, y, z], W); let f = dot(q, F), u = dot(q, U), n = dot(q, N);
@@ -83,19 +83,19 @@ function torsoField(x, y, z) {
   let d = ell(x, y, z, [0, -.275, .078], [.136, .130, .106]);           // chest
   d = smin(d, ell(x, y, z, [0, -.420, .058], [.142, .168, .130]), .07);  // soft round tummy
   d = smin(d, ell(x, y, z, [0, -.510, .064], [.126, .094, .114]), .06);  // rounded base, no legs
-  d = smin(d, cone(x, y, z, [0, -.125, .075], [.125, -.205, .078], .068, .070), .07); // soft shoulders
+  d = smin(d, cone(x, y, z, [0, -.150, .075], [.120, -.212, .078], .062, .063), .07); // soft shoulders
   d = smin(d, cone(x, y, z, [0, -.10, .066], [0, -.2, .075], .070, .085), .05);  // neck
   return d;
 }
 const bodyField = (x, y, z) => { x = Math.abs(x); return smin(torsoField(x, y, z), armField(x, y, z), .035); };
 
 /* ---------- head field ---------- */
-const EYE = V(.0425, .016, -.0720), EYE_R = .0325;
+const EYE = V(.0425, .016, -.0690), EYE_R = .0345; // round balls that bulge well out of the flat face
 const WIDE = 1.13; // head width; the face paint in src/avatar.js uses the same number
 function headField(x, y, z) {
   const ax = Math.abs(x) / WIDE;
   let d = ell(ax, y, z, [0, .043, .045], [.116, .116, .124]);                    // cranium
-  d = smin(d, ell(ax, y, z, [0, -.045, .045], [.098, .080, .092]), .05);          // back jaw
+  d = smin(d, ell(ax, y, z, [0, -.045, .045], [.098, .075, .092]), .05);          // back jaw
   d = smin(d, ell(ax, y, z, [0, -.034, -.022], [.100, .088, .080]), .05);         // face
   d = smax(d, -(z + .078), .045);                                                 // ...pressed flat; nose and mouth are painted on
   // ears
@@ -104,7 +104,9 @@ function headField(x, y, z) {
   d = smin(d, ear, .014);
   return d;
 }
-const all = (x, y, z) => Math.min(bodyField(x, y, z), headField(x, y, z));
+// head and body are one skin: they melt together into a short thick neck, and are only parted afterwards, along a plane that slopes up from under the chin
+const NAPE = { p: [0, -.120, .050], n: norm([0, 1, -.42]) };
+function all(x, y, z) { const b = bodyField(x, y, z), h = headField(x, y, z); return smin(b, h, .055); }
 
 /* ---------- surface nets ---------- */
 function mesh(field, lo, hi, h, sym) {
@@ -168,7 +170,9 @@ function weights(p) {
   // whichever field owns this bit of surface owns the vertex, blended across the shoulder seam
   let arm = sstep(-.022, .050, torsoField(...q) - armField(...q));
   if (x < .06) arm = 0;
-  const tor = 1 - arm, bl = sstep(-.30, -.50, p[1]);
+  // the neck bends over a band where head and body meet, with a half-way bone so it keeps its thickness when it turns
+  const hd = sstep(-.045, .048, bodyField(...q) - headField(...q)), hb = Math.max(0, 2 * hd - 1), hm = 1 - Math.abs(2 * hd - 1), keep = 1 - hb - hm; put(30, hb); put(31, hm); arm *= keep;
+  const tor = keep - arm, bl = sstep(-.30, -.50, p[1]);
   put(0, tor * (1 - bl)); put(1, tor * bl);
   if (arm > 0) {
     const el = sstep(L1 - .085, L1 + .085, t);
@@ -195,7 +199,7 @@ function weights(p) {
 }
 
 /* ---------- build ---------- */
-function build(name, field, lo, hi, h, targetTris, skinned) {
+function build(name, field, lo, hi, h, targetTris, skinned, tidy = x => x) {
   let { P, T } = mesh(field, lo, hi, h, skinned);
   const nrm = new Float32Array(P.length * 3);
   const snap = p => { const n = grad(field, p, .0008), d = clamp(field(...p), -h * .5, h * .5); for (let c = 0; c < 3; c++) p[c] -= n[c] * d * .8; return n; };
@@ -229,7 +233,23 @@ function build(name, field, lo, hi, h, targetTris, skinned) {
     if (dot(cross(sub(g(1), a), sub(g(2), a)), out.n.slice(I[t] * 3, I[t] * 3 + 3)) > 0) good++;
   }
   console.log(name, 'raw tris', T.length / 3, '->', I.length / 3, 'verts', map.size, 'err', err.toFixed(4), 'outward', (good / (I.length / 3)).toFixed(3));
-  return { ...out, index: I };
+  return tidy({ ...out, index: I });
+}
+// one half of the ape. Both halves get the same new vertices along the cut, so there is no gap to see
+function half(m, top) {
+  const f = i => dot(sub(m.p.slice(i * 3, i * 3 + 3), NAPE.p), NAPE.n), F = Float64Array.from({ length: m.p.length / 3 }, (_, i) => f(i)), W = { p: 3, n: 3, ao: 1, skin: 1, fp: 3, fn: 3 }, made = new Map(), tri = [], edge = new Map();
+  const add2 = (x, y) => { const k = x < y ? x + '_' + y : y + '_' + x; if (made.has(k)) return made.get(k); if (x > y) [x, y] = [y, x]; const t = F[x] / (F[x] - F[y]), id = m.p.length / 3; for (const a in W) for (let c = 0; c < W[a]; c++) { const u = m[a][x * W[a] + c], v = m[a][y * W[a] + c]; m[a].push(u + (v - u) * t); } const n = norm(m.n.slice(id * 3)); for (let c = 0; c < 3; c++) m.n[id * 3 + c] = n[c]; const w = weights(m.p.slice(id * 3)); m.si.push(...w.i); m.sw.push(...w.w); made.set(k, id); return id; };
+  for (let t = 0; t < m.index.length; t += 3) { const v = m.index.slice(t, t + 3), s = v.map(i => F[i] > 0), n = s.filter(Boolean).length; if (n === 0 || n === 3) { if ((n === 3) === top) tri.push(v); continue; }
+    const k = s.indexOf(n === 1), [a, b, c] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]], ab = add2(a, b), ac = add2(a, c); if (s[k] === top) { tri.push([a, ab, ac]); edge.set(ab, ac); } else { tri.push([ab, b, c], [ab, c, ac]); edge.set(ac, ab); } }
+  const start = edge.keys().next().value, loop = []; let i = start; do { loop.push(i); i = edge.get(i); } while (i !== start && i !== undefined && loop.length < 3000); if (i !== start || loop.length !== edge.size) throw Error(`the neck is not one ring: ${loop.length} of ${edge.size}`);
+  const map = new Map(), out = { p: [], n: [], ao: [], skin: [], fp: [], fn: [], si: [], sw: [], index: [] }, take = i => { if (!map.has(i)) { map.set(i, out.p.length / 3); for (const a in W) for (let c = 0; c < W[a]; c++) out[a].push(m[a][i * W[a] + c]); out.si.push(...m.si.slice(i * 4, i * 4 + 4)); out.sw.push(...m.sw.slice(i * 4, i * 4 + 4)); } return map.get(i); };
+  for (const t of tri) out.index.push(...t.map(take)); out.cap = 0;
+  if (!top) { // your own head is not drawn in the headset, so the body gets a lid: nobody should look down into an empty neck
+    const mid = [0, 1, 2].map(c => loop.reduce((s, i) => s + m.p[i * 3 + c], 0) / loop.length), base = out.p.length / 3, ringAt = (r, h) => loop.map(i => { const q = m.p.slice(i * 3, i * 3 + 3), p = mid.map((v, c) => v + (q[c] - v) * r + NAPE.n[c] * h), nn = norm(add(mul(norm(sub(q, mid)), r * .8), NAPE.n)); out.p.push(...p); out.n.push(...nn); out.ao.push(.75); out.skin.push(-.02); out.fp.push(...p); out.fn.push(...nn); out.si.push(...m.si.slice(i * 4, i * 4 + 4)); out.sw.push(...m.sw.slice(i * 4, i * 4 + 4)); return out.p.length / 3 - 1; }), rings = [ringAt(1, 0), ringAt(.7, .012), ringAt(.35, .018), ringAt(.02, .019)], before = out.index.length, L = loop.length;
+    for (let r = 0; r < 3; r++) for (let k = 0; k < L; k++) { const a = rings[r][k], b = rings[r][(k + 1) % L], c = rings[r + 1][k], d = rings[r + 1][(k + 1) % L]; out.index.push(b, a, c, b, c, d); } out.cap = out.index.length - before;
+    const P = i => out.p.slice(i * 3, i * 3 + 3), [a, b, c] = out.index.slice(before, before + 3).map(P); if (dot(cross(sub(b, a), sub(c, a)), NAPE.n) < 0) for (let t = before; t < out.index.length; t += 3) [out.index[t + 1], out.index[t + 2]] = [out.index[t + 2], out.index[t + 1]]; }
+  console.log("ring", [0, 1, 2].map(a => { const v = loop.map(i => m.p[i * 3 + a]); return Math.min(...v).toFixed(3) + ".." + Math.max(...v).toFixed(3); }).join(" ")); if (top) console.log("widest neck", Math.max(...loop.map(i => m.p[i * 3])).toFixed(3));
+  console.log(top ? 'head' : 'body', out.index.length / 3, 'triangles', out.p.length / 3, 'verts, neck ring', loop.length); return out;
 }
 /* ---------- the spawn gun: one field per material, so the seams between them stay crisp ---------- */
 // same axes as in the game: muzzle towards -Z, grip below, origin inside the frame above the trigger
@@ -319,24 +339,19 @@ function gunAo(p, n) {
   return o / w;
 }
 
-// usage: node tools/sculpt.mjs head|body|gun|ball|shaft|socket|vertebra|gob   (independent, so `npm run sculpt` runs both at once)
-const part = process.argv[2], hard = part === 'gun' || part in STUMPS, t0 = Date.now();
-const m = hard ? buildGun() : part === 'head'
-  ? build('head', headField, [-.18, -.18, -.18], [.18, .23, .21], .004, 9000, false)
-  : build('body', bodyField, [-.756, -.88, -.16], [.756, -.02, .25], .0042, 17000, true);
-
-const chunks = [], layout = {}; let off = 0;
-const push = (key, arr) => { const b = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength); chunks.push(b); layout[key] = { t: arr.constructor.name, o: off, n: arr.length }; off += b.length; const pad = (4 - off % 4) % 4; if (pad) { chunks.push(Buffer.alloc(pad)); off += pad; } };
-const i8 = a => Int8Array.from(a, v => Math.round(clamp(v, -1, 1) * 127));
-const u8 = a => Uint8Array.from(a, v => Math.round(clamp(v, 0, 1) * 255));
-push('position', new Float32Array(m.p)); push('normal', i8(m.n)); push('ao', u8(m.ao));
-
-if (hard) { push('color', u8(m.col.map(c => c ** (1 / 2.2)))); push('fx', u8(m.fx)); } else { push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn)); }
-push('index', new Uint16Array(m.index));
-// ragdolls share the vertices but draw a lighter set of triangles
-if (!hard) push('lod', new Uint16Array(MeshoptSimplifier.simplify(new Uint32Array(m.index), new Float32Array(m.p), 3, Math.floor(m.index.length * .36 / 3) * 3, .03, [])[0]));
-if (m.si?.length) { push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
-const meta = hard ? { layout } : { layout, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
-writeFileSync(`assets/${part}.bin`, Buffer.concat(chunks));
-writeFileSync(`assets/${part}.json`, JSON.stringify(meta));
-console.log(part, 'bytes', off, 'in', ((Date.now() - t0) / 1000).toFixed(1) + 's');
+// usage: node tools/sculpt.mjs ape|gun|ball|shaft|socket|vertebra|gob   (independent, so `npm run sculpt` runs them at once). "ape" writes head and body
+const part = process.argv[2], hard = part !== 'ape', t0 = Date.now();
+function save(part, m) {
+  const chunks = [], layout = {}; let off = 0;
+  const push = (key, arr) => { const b = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength); chunks.push(b); layout[key] = { t: arr.constructor.name, o: off, n: arr.length }; off += b.length; const pad = (4 - off % 4) % 4; if (pad) { chunks.push(Buffer.alloc(pad)); off += pad; } };
+  const i8 = a => Int8Array.from(a, v => Math.round(clamp(v, -1, 1) * 127));
+  const u8 = a => Uint8Array.from(a, v => Math.round(clamp(v, 0, 1) * 255));
+  push('position', new Float32Array(m.p)); push('normal', i8(m.n)); push('ao', u8(m.ao));
+  if (hard) { push('color', u8(m.col.map(c => c ** (1 / 2.2)))); push('fx', u8(m.fx)); } else { push('palm', new Float32Array(m.skin)); push('furPos', new Float32Array(m.fp)); push('furNormal', i8(m.fn)); }
+  push('index', new Uint16Array(m.index));
+  // the menu's little apes share the vertices but draw a lighter set of triangles; the neck ring stays put so the halves still meet
+  if (!hard) { push('lod', new Uint16Array(MeshoptSimplifier.simplify(new Uint32Array(m.index), new Float32Array(m.p), 3, Math.floor(m.index.length * .36 / 3) * 3, .03, ['LockBorder'])[0])); push('skinIndex', new Uint8Array(m.si)); push('skinWeight', new Float32Array(m.sw)); }
+  const meta = hard ? { layout } : { layout, cap: m.cap, nape: NAPE, eye: { c: [EYE[0] * WIDE, EYE[1], EYE[2]], r: EYE_R }, rig: { neck: NECK, shoulder: S, elbow: E, wrist: W, armDir: ARM, thumbDir: U, palmDir: N, L1, L2, fingers: FINGERS.map(g => ({ a: g.a, b: g.b, c: g.c })) } };
+  writeFileSync(`assets/${part}.bin`, Buffer.concat(chunks)); writeFileSync(`assets/${part}.json`, JSON.stringify(meta)); console.log(part, 'bytes', off, 'in', ((Date.now() - t0) / 1000).toFixed(1) + 's');
+}
+if (hard) save(part, buildGun()); else { const m = build('ape', all, [-.756, -.88, -.18], [.756, .24, .25], .0042, 26500, true); const copy = () => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v]])); save('head', half(copy(), true)); save('body', half(copy(), false)); }

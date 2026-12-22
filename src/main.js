@@ -68,12 +68,14 @@ physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind,
 physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel', side(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
 // pulling ragdolls apart: wet noises, a rumble that grows as you strain, and it gets on your hands
 physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what, loud(j.pa), side(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, what === 'stretch' ? .5 : 1, what === 'stretch' ? 30 : 110); U.uBlood.value.setComponent(i, 1); } };
+physics.onHurt = (p, at, power) => { items.injury.hurt(p, at, power); sfx.hurt(power * loud(at), side(at)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(at) < .3) buzz(i, .3 + power * .6, 45); };
+physics.onStep = (at, v) => { if (mode !== 'menu') sfx.step((.25 + v) * loud(at), side(at)); };
 physics.onRelease = (H, i) => { hand[i].grip = false; buzz(i, .12, 15); };
 const basis = new THREE.Matrix4(), bx = new V3(), by = new V3(), bz = new V3();
 const handQuat = (fwd, up, out) => { bz.copy(fwd).normalize().negate(); by.copy(up).addScaledVector(bz, -up.dot(bz)).normalize(); bx.crossVectors(by, bz); return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz)); };
 const gunHand = () => items.side();
 function grab(i, opt) {
-  const H = hand[i], got = physics.grab(i, H.palm, handQuat(H.fwd, H.up, H.q), opt); if (!got) return null;
+  const H = hand[i], got = physics.grab(i, H.palm, handQuat(H.fwd, H.up, H.q), { tip: avatar.tips[i], ...opt }); if (!got) return null;
   H.palm.copy(got.anchor); sfx.grab(); buzz(i, .45, 35); if (got.prop === items.gun) items.open = true; return got;
 }
 function fire(i) { const what = items.fire(headW); if (what === 'clear') sfx.clear(); else sfx.zap(); buzz(i, .7, 45); }
@@ -161,6 +163,13 @@ const bz2 = new V3(), by2 = new V3(), headW = new V3(), headQW = new THREE.Quate
 function clearGround(H, p) { // fingers lie flat on a surface rather than sinking into it
   const len = .140, minY = -(p.y - .019) / len; if (H.fwd.y < minY && minY > -1) { const m = Math.max(minY, -.95), h = Math.hypot(H.fwd.x, H.fwd.z); if (h < .15) H.fwd.addScaledVector(gx.set(0, 0, -1).applyQuaternion(headQW).setY(0).normalize(), .3); const k = Math.sqrt(1 - Math.min(m * m, .99)) / Math.hypot(H.fwd.x, H.fwd.z); H.fwd.set(H.fwd.x * k, m, H.fwd.z * k).normalize(); }
 }
+// holding flesh: your hand keeps to its place on the body, but the little shakes of the pull are taken out. What is smoothed
+// is how far the hand is from where you really hold it, so it never lags behind you
+const sq = new THREE.Quaternion(), sv = new V3();
+function steady(H, G, t, i, dt) {
+  const k = G.age < .03 ? 1 : 1 - Math.exp(-22 * dt); physics.handQuat(i, sq); H.off ??= new V3(); H.offQ ??= new THREE.Quaternion(); H.off.lerp(sv.copy(G.anchor).sub(t.pos), k); H.palm.copy(t.pos).add(H.off); sv.copy(H.palm).sub(G.anchor).clampLength(0, .012); H.palm.copy(G.anchor).add(sv);
+  if (G.eye) sq.copy(t.quat); sq.premultiply(tmpQ.copy(t.quat).invert()); H.offQ.slerp(sq, k); H.q.copy(t.quat).multiply(H.offQ); 
+}
 const targets = [0, 1].map(() => ({ pos: new V3(), quat: new THREE.Quaternion() }));
 function simulate(dt) {
   loco.shapes.length = 0; for (const p of physics.props) if (!physics.isHeld(p) && p.letgo === undefined && !p.body.isFixed() && p.pos.distanceToSquared(headW) < 4) loco.shapes.push(...p.shapes);
@@ -174,7 +183,7 @@ function simulate(dt) {
   });
   if (mode !== 'menu') physics.step(dt, targets, headW);
   // a hand that holds something goes where the thing is: heavy things lag, jammed things stop
-  physics.holds.forEach((G, i) => { if (!G) return; const H = hand[i], g = G.prop === items.gun; H.palm.copy(G.anchor); physics.handQuat(i, H.q); H.fwd.set(0, 0, -1).applyQuaternion(H.q); H.up.set(0, 1, 0).applyQuaternion(H.q); H.curl = g ? [.35 + H.want[0] * .5, .85, .5] : [.42, .42, .35]; });
+  physics.holds.forEach((G, i) => { if (!G) return; const H = hand[i], g = G.prop === items.gun; if (G.prop.doll || G.eye || G.prop.kind === 'eye') steady(H, G, targets[i], i, dt); else { H.palm.copy(G.anchor); physics.handQuat(i, H.q); } H.fwd.set(0, 0, -1).applyQuaternion(H.q); H.up.set(0, 1, 0).applyQuaternion(H.q); H.curl = g ? [.35 + H.want[0] * .5, .85, .5] : [.42, .42, .35]; });
   avatar.update(dt, headW, headQW, hand, loco.vel);
 }
 const away = new V3(0, 99, 0); let strain = 0;
@@ -189,7 +198,7 @@ function tick(raw, xf) {
   const n = Math.ceil(raw / .018), dt = raw / n; for (let i = 0; i < n; i++) { if (!vr) readDesktop(dt, mode === 'menu'); simulate(dt); }
   rig.position.copy(loco.pos); rig.quaternion.copy(rigQ);
   if (!Number.isFinite(loco.pos.x + loco.pos.y + loco.pos.z)) { loco.pos.set(0, BODY_H - headL.y, 0); loco.reset(headL, handsL, toWorld); }
-  avatar.real.head.visible = !vr && (mode === 'menu' || third);
+  avatar.real.show(!vr && (mode === 'menu' || third));
   avatar.refl.root.visible = world.inFront(headW) > 0; world.follow(headW);
   if (!vr) placeCamera(raw);
   if (vr) { world.computer.poke(avatar.tips.map((t, i) => physics.holds[i] ? away : t)); const g = gunHand(); if (g >= 0 && !physics.holds[1 - g] && items.poke(avatar.tips[1 - g])) buzz(1 - g, .5, 22); } else if (mode === 'desktop') world.computer.hover(aimKey());
@@ -238,7 +247,7 @@ $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domE
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
   if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-5]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
+  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-7]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 let drag = false; const cv = renderer.domElement;

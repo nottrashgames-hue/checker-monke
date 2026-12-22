@@ -1,6 +1,6 @@
 // How torn flesh looks: the peeling skin edge, the wounds that close each cut, wet meat, bone and blood.
 import * as THREE from 'three';
-const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=14';
+const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=15';
 const T = { Float32Array, Int8Array, Uint8Array, Uint16Array };
 
 export async function loadFlesh() {
@@ -27,10 +27,10 @@ const tearGLSL = J => `
   vec3 peel(vec3 p, vec4 cut){ int j = int(cut.x + .5); if (cut.x < -.5 || uTorn[j].x <= 0. || cut.w > .3) return p; float R = jR[j].x, o = split(j, cut.z), side = cut.y > .5 ? 1. : -1., full = uTorn[j].x >= 1. ? 1. : .85;
     float back = o * full * (.04 + .46 * ragged(cut.z, float(j)*3.1 + cut.y*5.3)) * min(R, .075); vec3 rad = jU[j]*cos(cut.z) + jV[j]*sin(cut.z);
     return p + jN[j] * side * back * exp(-cut.w / .055) + rad * o * full * .05 * R * (exp(-cut.w / .014) + .35 * exp(-abs(cut.w-.035)/.018)); }
-  float seg(float b){ if (b < 1.5 || b > 29.5) return 0.; float k = mod(b-2., 14.); return k<.5?1.:k<3.5?2.:k<10.5?3.:k<11.5?1.5:k<12.5?2.:2.5; }
+  float seg(float b){ if (b > 31.5) return 1.; if (b < 1.5 || b > 29.5) return 0.; float k = mod(b-2., 14.); return k<.5?1.:k<3.5?2.:k<10.5?3.:k<11.5?1.5:k<12.5?2.:2.5; }
   // once a joint is off, each half follows its own bones and nothing of the other half's
-  vec4 own(vec4 si, float piece, float x){ if (piece > 3.5) piece = 0.; float b0 = x > 0. ? 2. : 16.; int j0 = x > 0. ? 1 : 4;
-    for (int k = 0; k < 3; k++) { if (uTorn[j0+k].x < 1.) continue; float K = float(k); for (int c = 0; c < 4; c++) { float g = seg(si[c]); if (piece > K+.5 && g < K+.75) si[c] = b0 + (k==0?0.:k==1?1.:4.); if (piece < K+.5 && g > K+.25) si[c] = k==0 ? 0. : b0 + K - 1.; } } return si; }`;
+  vec4 own(vec4 si, float piece, float x){ if (uTorn[0].x >= 1.) for (int c = 0; c < 4; c++) if (si[c] > 29.5 && si[c] < 31.5 || piece > 4.5) si[c] = piece > 4.5 ? 30. : 0.; if (piece > 4.5) return si; float b0 = x > 0. ? 2. : 16.; int j0 = x > 0. ? 1 : 4;
+    for (int k = 0; k < 3; k++) { if (uTorn[j0+k].x < 1.) continue; float K = float(k); for (int c = 0; c < 4; c++) { float g = seg(si[c]); if (piece > K+.5 && g < K+.75) si[c] = b0 + (k==0?0.:k==1?1.:4.); if (piece < K+.5 && g > K+.25) si[c] = k==0 ? 0. : k==1 ? (x > 0. ? 32. : 33.) : b0 + 3.; } } return si; }`;
 
 // light on anything wet: soft red light through the flesh, a tight and a broad shine, and the sky mirrored at the edges
 export const wetGLSL = `
@@ -50,7 +50,7 @@ export function woundMaterial(F, U, stencil) {
       vec3 p = position, W, nn = normal; vK = vec4(tag, u, T.w, T.y < 0. ? 1. : 0.); vTh = cut.z; vUv = uv; float tw = float(j)*1.9 + side*2.6; if (tag < 3.5) vUv = mat2(cos(tw),sin(tw),-sin(tw),cos(tw))*(uv-.5)+.5; else vUv.x += float(j)*.37;
       if (tag < 1.5) p = peel(p, vec4(cut.xyz, 0.));
       if (tag > 3.5 && T.x >= 1.) { // the sleeve, pulled out between two halves that no longer share a bone
-        float b0 = j < 4 ? 2. : 16.; int k = (j-1) % 3; float ba = j==0||k==0 ? 0. : k==1 ? b0 : b0+1., bb = j==0 ? 30. : k==0 ? b0 : k==1 ? b0+1. : b0+4.; mat4 A = getBoneMatrix(ba), B = getBoneMatrix(bb);
+        float b0 = j < 4 ? 2. : 16.; int k = (j-1) % 3; float ba = j==0||k==0 ? 0. : k==1 ? (j < 4 ? 32. : 33.) : b0+3., bb = j==0 ? 30. : k==0 ? b0 : k==1 ? b0+1. : b0+4.; mat4 A = getBoneMatrix(ba), B = getBoneMatrix(bb);
         vec3 mid = mix(jA[j], jB[j], j==0 ? u : .5), n = jN[j], rad = (p-mid) - n*dot(p-mid,n); vec3 ca = (A*vec4(jA[j]-n*.012,1.)).xyz, cb = (B*vec4(jB[j]+n*.012,1.)).xyz;
         if (T.y >= 0.) { float s = T.y/.05, m = pow(sin(3.14159*u), .8), thin = 1. - (1.-1./sqrt(1.+s*1.5))*m; vec3 c = mix(ca, cb, u) - vec3(0.,.04,0.)*m*min(1.,s*.2)*T.w; vec3 rr = mix(mat3(A)*rad, mat3(B)*rad, u); W = c + rr*thin*(1.+.10*sin(vTh*6.+u*9.)*m); nn = rr; }
         else { bool a = u < .52; float t = a ? u*2. : (1.-u)*2.; mat4 M = a ? A : B; float L = .012 + .055*ragged(vTh, float(j)+side*4.); vec3 q = (a ? jA[j] : jB[j]) + rad*(1.-.30*t*t) + n*(a?1.:-1.)*(t*L-.010); W = (M*vec4(q,1.)).xyz; W.y -= .030*t*t; nn = mat3(M)*(rad + n*(a?1.:-1.)*.02); vK.z = t; }

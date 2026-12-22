@@ -1,5 +1,5 @@
 // Every sound is a recording: tools/sounds.py packs them into one file, cut up here by assets/sounds.json.
-const V = '?v=14', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
+const V = '?v=15', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
 let ac, master, bank, table, playing = []; const last = {}, R = Math.random;
 export function unlockAudio() {
   if (ac) { ac.resume(); return; }
@@ -31,7 +31,14 @@ export function gore(what, v, pan) {
   else if (what === 'stretch') { if (spaced('stretch', .09)) { play('squelch', v * .75, { pan }); if (R() < .4) play('rip', v * .5, { pan, rate: .85, at: .05 }); } }
   else if (what === 'spine') { if (spaced('spine', .07)) { play('spine', v * .9, { pan }); play('squelch', v * .4, { pan, rate: .8, at: .03 }); } }
   else if (what === 'snap') { play('tear', v * 1.1, { pan }); play('bone', v * .9, { pan, at: .03, rate: .85 }); play('splat', v * 1.1, { pan, at: .07 }); play('splat', v * .5, { pan, at: .38, rate: .8 }); }
+  else if (what === 'break') { play('bone', v * 1.5, { pan, rate: .92 }); play('bone', v * .8, { pan, at: .035, rate: 1.2 }); play('tear', v * .7, { pan, at: .05 }); play('splat', v * .8, { pan, at: .10 }); }
+  else if (what === 'eyepop') { play('squelch', v, { pan, rate: 1.15 }); play('plop', v * .9, { pan, at: .03 }); play('splat', v * .4, { pan, at: .10, rate: 1.2 }); }
+  else if (what === 'eyestretch') { if (spaced('eye', .10)) play('squelch', v * .45, { pan, rate: 1.25 }); }
+  else if (what === 'eyesnap') { play('rip', v * .9, { pan, rate: 1.2 }); play('splat', v * .6, { pan, at: .04, rate: 1.15 }); }
 }
+// a blow landing on a body
+export function hurt(v, pan) { if (v < .03) return; play('body', .15 + v * .9, { pan, rate: .95 }); if (v > .25) play('pat', v * .7, { pan, rate: .75 }); if (v > .45) play('squelch', v * .35, { pan, at: .02, rate: .9 }); }
+export function step(v, pan) { if (v > .03) play('pat', v * .30, { pan, rate: .95 }); }
 export function wet(what, v, pan) { if (what === 'spurt') { if (spaced('spurt', .12)) play('spurt', v * .35, { pan, rate: 1.05 }); } else if (spaced('plop', .05)) play('plop', .1 + v * .45, { pan, rate: .9 }); }
 export function grab() { play('grab', .3); play('pat', .35); }
 export function zap() { play('spawn', .6); }

@@ -7,7 +7,7 @@ const mk = () => createPhysics([]);
 const sim = (P, T, h0 = FAR, h1 = FAR, f) => { for (let t = 0; t < T; t += dt) { f?.(t); P.step(dt, [h0, h1], null); } };
 const hand = (x, y, z) => ({ pos: new V3(x, y, z), quat: new Q() });
 
-{ const P = await mk(); const ps = Object.keys(KINDS).filter(k => k !== 'doll').map((k, i) => P.spawn(k, new V3(i, KINDS[k].bottom + .02, 0))); sim(P, 2);
+{ const P = await mk(); const ps = Object.keys(KINDS).filter(k => k !== 'doll' && !KINDS[k].brain).map((k, i) => P.spawn(k, new V3(i, KINDS[k].bottom + .02, 0))); sim(P, 2);
   ok('props rest on the ground', ps.every(p => p.kind === 'gun' || Math.abs(p.pos.y - p.K.bottom) < .012), ps.map(p => p.pos.y.toFixed(3)).join(' '));
   const t = P.spawn('crate', new V3(0, .63, 0)), u = P.spawn('crate', new V3(0, 1.05, 0)); sim(P, 3); ok('crates stack', Math.abs(t.pos.y - .6) < .02 && Math.abs(u.pos.y - 1) < .03, u.pos.y.toFixed(3)); }
 // weight: how high does each get in .4 s and 1.5 s when the hand goes up half a metre

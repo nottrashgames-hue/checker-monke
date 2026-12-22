@@ -1,14 +1,14 @@
 // The spawn gun's floating menu: a chunky panel with real buttons that sink in when you poke them.
 import * as THREE from 'three';
 import { KINDS } from './physics.js';
-export const ITEMS = [['crate', 'Crate'], ['chair', 'Chair'], ['barrel', 'Barrel'], ['doll', 'Ragdoll'], ['clear', 'Clear all']];
+export const ITEMS = [['crate', 'Crate'], ['chair', 'Chair'], ['barrel', 'Barrel'], ['doll', 'Ragdoll'], ['stander', 'Still NPC'], ['wanderer', 'Walking NPC'], ['clear', 'Clear all']];
 const COLS = 2, CLEAR_AT = ITEMS.length - 1;
 // walking the grid with a stick: 'Clear all' is one wide button under it
 export function step(i, dx, dy) {
   if (dx) return i === CLEAR_AT || i % COLS + dx < 0 || i % COLS + dx >= COLS ? i : Math.min(i + dx, CLEAR_AT - 1);
   if (i === CLEAR_AT) return dy < 0 ? CLEAR_AT - COLS : 0; const n = i + dy * COLS; return n < 0 ? CLEAR_AT : Math.min(n, CLEAR_AT);
 }
-const W = .25, H = .372, PX = 3000, INK = '#17330f', HEAD = '"Lilita One", Impact, sans-serif', BODY = 'Nunito, "Trebuchet MS", sans-serif';
+const W = .25, H = .4975, PX = 3000, INK = '#17330f', HEAD = '"Lilita One", Impact, sans-serif', BODY = 'Nunito, "Trebuchet MS", sans-serif';
 const CARD = { w: .1085, h: .1165 }, CLEAR = { w: .226, h: .036 }, FRONT = .013, GAP = .009, TOP = .051;
 const spot = i => { const row = Math.floor(i / COLS); return i < CLEAR_AT ? { ...CARD, x: (i % COLS - (COLS - 1) / 2) * (CARD.w + GAP), y: H / 2 - TOP - CARD.h / 2 - row * (CARD.h + GAP) } : { ...CLEAR, x: 0, y: H / 2 - TOP - Math.ceil(CLEAR_AT / COLS) * (CARD.h + GAP) - CLEAR.h / 2 }; };
 function rounded(w, h, r) { const s = new THREE.Shape(), x = w / 2, y = h / 2; s.moveTo(-x + r, -y).lineTo(x - r, -y).absarc(x - r, -y + r, r, -Math.PI / 2, 0).lineTo(x, y - r).absarc(x - r, y - r, r, 0, Math.PI / 2).lineTo(-x + r, y).absarc(-x + r, y - r, r, Math.PI / 2, Math.PI).lineTo(-x, -y + r).absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5); return s; }
@@ -22,7 +22,7 @@ export function createMenu(geos, mat, models = {}) {
   };
   const back = slab(W, H, .026, .012, '#c65310'); back.uv(0, 0); group.add(back);
   const cards = ITEMS.map(([kind], i) => { const s = spot(i), clear = i === CLEAR_AT, c = slab(s.w, s.h, clear ? .013 : .017, .012, '#d9cfb4'); c.uv(s.x, s.y); c.position.set(s.x, s.y, FRONT); group.add(c);
-    const model = !clear && (models[kind] ?? new THREE.Mesh(geos[kind], mat)); if (model) { model.position.set(0, kind === 'chair' ? .0145 : kind === 'doll' ? .018 : .0165, .026); c.add(model); } return { c, model, s, push: 0, grow: 0, size: { crate: .108, chair: .082, barrel: .100, doll: .054 }[kind] }; });
+    const model = !clear && (models[kind] ?? new THREE.Mesh(geos[kind], mat)); if (model) { model.position.set(0, kind === 'chair' ? .0145 : kind === 'doll' ? .018 : KINDS[kind].brain ? .021 : .0165, .026); c.add(model); } return { c, model, s, push: 0, grow: 0, size: { crate: .108, chair: .082, barrel: .100, doll: .054, stander: .082, wanderer: .082 }[kind] }; });
   const rr = (x, y, w, h, r, fill) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); }, text = (t, x, y, font, fill, align = 'left') => { g.font = font; g.fillStyle = fill; g.textAlign = align; g.fillText(t, x, y); };
   let state = '', shown = 0, T = 0; const v = new THREE.Vector3();
   const api = {
@@ -34,7 +34,7 @@ export function createMenu(geos, mat, models = {}) {
       cards.forEach(({ s }, i) => {
         const on = i === sel, x = X(s.x - s.w / 2), y = Y(s.y + s.h / 2), cw = s.w * PX, ch = s.h * PX, mid = x + cw / 2, clear = i === CLEAR_AT; rr(x, y, cw, ch, clear ? 39 : 51, on ? (clear ? '#d8372b' : '#ff7a1c') : '#ffffff'); const ink = on ? '#fff' : clear ? '#b3261c' : INK;
         if (clear) { text(ITEMS[i][1], mid, y + ch / 2 + 2, `400 52px ${HEAD}`, ink, 'center'); return; }
-        rr(x + 14, y + 14, cw - 28, 226, 38, on ? '#ffb479' : '#d5ecc6'); text(ITEMS[i][1], mid, y + 272, `400 54px ${HEAD}`, ink, 'center'); text(`${KINDS[ITEMS[i][0]].mass} kg`, mid, y + 321, `800 34px ${BODY}`, ink, 'center');
+        rr(x + 14, y + 14, cw - 28, 226, 38, on ? '#ffb479' : '#d5ecc6'); text(ITEMS[i][1], mid, y + 272, `400 ${ITEMS[i][1].length > 9 ? 46 : 54}px ${HEAD}`, ink, 'center'); text(`${KINDS[ITEMS[i][0]].mass} kg`, mid, y + 321, `800 34px ${BODY}`, ink, 'center');
       });
       text(side < 0 ? '' : `Stick: pick   Trigger: ${sel === CLEAR_AT ? 'clear' : 'spawn'}   ${side ? 'Y' : 'B'}: hide`, w / 2, cv.height - 58, `800 35px ${BODY}`, '#4d6142', 'center'); tex.needsUpdate = true;
     },

@@ -1,6 +1,6 @@
 // What a ragdoll looks like where it has been pulled apart: wounds and bone, stretching flesh, a trailing spine, blood.
 import * as THREE from 'three';
-import { DOLL } from './physics.js';
+import { DOLL } from './doll.js';
 import { boneMaterial, wetGLSL } from './flesh.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, UP = new V3(0, 1, 0), R = Math.random, R1 = () => R() * 2 - 1;
 const NODES = 5, MAX = 300, BONES = 10, GAP = .038; // spline points per strand; strands; vertebrae and their spacing
@@ -8,7 +8,7 @@ const NODES = 5, MAX = 300, BONES = 10, GAP = .038; // spline points per strand;
 const BONE = [[null, null], ...[0, 1].flatMap(() => [[['socket', 1.55, -.004], ['ball', 1.45, .006]], [['ball', 1.10, .002], ['shaft', 1.10, .002]], [['shaft', .85, .002], ['ball', .78, .002]]])];
 const MAXB = 620, POOLS = 240;
 
-export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
+export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, injury }) {
   const meat = (k, m) => batch(sculpts[k], boneMaterial(flesh, U), m, false, boneMaterial(flesh, U, stencil)), B = { ball: meat('ball', 24), shaft: meat('shaft', 24), socket: meat('socket', 12), vertebra: meat('vertebra', 4 * BONES), gob: meat('gob', 90) }, n = {};
   const dropMat = extra => new THREE.ShaderMaterial({ ...extra, vertexShader: 'varying vec3 vN, vV; void main(){ vec4 e=modelViewMatrix*instanceMatrix*vec4(position,1.); vV=-e.xyz; mat3 I=mat3(instanceMatrix); vN=mat3(modelViewMatrix)*(I*(normal/vec3(dot(I[0],I[0]),dot(I[1],I[1]),dot(I[2],I[2])))); gl_Position=projectionMatrix*e; }', fragmentShader: `varying vec3 vN, vV; ${wetGLSL} void main(){ vec3 v=normalize(vV), n=normalize(vN); n=normalize(n+v*max(0.,.15-dot(n,v))); gl_FragColor=vec4(wet(vec3(.21,.003,.005), n, v, .5, 1.),1.);\n#include <colorspace_fragment>\n}` });
   const drops = batch(new THREE.SphereGeometry(1, 6, 5), dropMat(), MAXB, false, dropMat(stencil));
@@ -40,7 +40,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
     }` });
   const mesh = new THREE.Mesh(g, strandMat()), twin = new THREE.Mesh(g, Object.assign(strandMat(), stencil)); mesh.frustumCulled = twin.frustumCulled = false; twin.renderOrder = 12; scene.add(mesh); refl.add(twin);
 
-  const strands = [], blood = [], stains = [], wounds = [], spines = []; const m4 = new THREE.Matrix4(), t1 = new V3(), t2 = new V3(), q1 = new Q(), q2 = new Q(), one = new V3();
+  let turn = 0; const strands = [], blood = [], stains = [], wounds = [], spines = []; const m4 = new THREE.Matrix4(), t1 = new V3(), t2 = new V3(), q1 = new Q(), q2 = new Q(), one = new V3();
   const COL = { meat: () => [.24 + R() * .16, .012, .014], sinew: () => [.50 + R() * .16, .24 + R() * .12, .17], fat: () => [.56, .29, .08], cord: () => [.66, .50, .34], vein: () => [.13, .02, .06], artery: () => [.42, .07, .07], pipe: () => [.52, .27, .23] };
   // a wound rides on its part. `frame` turns wound space (+Y out of the body) into part space
   function wound(doll, j, side) {
@@ -49,10 +49,12 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
     if (w.bone) { const along = j.no % 3 === 1 ? new V3((j.no < 4 ? 1 : -1) * .6816, -.7317, 0).multiplyScalar(side ? -1 : 1).addScaledVector(n, 1).normalize() : n; w.bq = inv.clone().multiply(new Q().setFromUnitVectors(UP, side ? along : n)); w.bpos = w.pos.clone().add(n.clone().applyQuaternion(inv).multiplyScalar(w.bone[2])); }
     if (!j.no) w.spine = place([0, -.100, .052]); wounds.push(w); return w;
   }
+  // small wounds of their own: an eye socket, the back of an eye, the hole a snapped bone stands in
+  const nick = (doll, j, p, side, pos, dir, R0, more) => { const w = { doll, j, p, side, R: R0, size: R0 / .046, q: new Q().setFromUnitVectors(UP, dir), pos, bone: null, bleed: 1, pool: null, age: 0, ...more }; if (w.bone) { w.bq ??= w.q; w.bpos ??= pos; } wounds.push(w); return w; };
   const root = (w, to) => to.copy(w.spine).applyQuaternion(w.p.q).add(w.p.pos);
   const out = (w, x, y, z, to) => to.set(x, y, z).multiplyScalar(w.size).applyQuaternion(w.q).add(w.pos).applyQuaternion(w.p.q).add(w.p.pos);
-  const spill = (at, vel, r) => { if (blood.length < MAXB) blood.push({ pos: at.clone(), vel: vel.clone(), r, age: 0 }); };
-  const burst = (w, count, speed) => { for (let i = 0; i < count; i++) { out(w, R1() * .03, .01, R1() * .03, t1); t2.set(R1() * .7, .5 + R(), R1() * .7).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar(speed * (.3 + R())); spill(t1, t2, .0014 + R() * R() * .0055); } };
+  const spill = (at, vel, r, doll) => { if (blood.length < MAXB) blood.push({ pos: at.clone(), vel: vel.clone(), r, age: 0, doll }); };
+  const burst = (w, count, speed) => { for (let i = 0; i < count; i++) { out(w, R1() * .03, .01, R1() * .03, t1); t2.set(R1() * .7, .5 + R(), R1() * .7).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar(speed * (.3 + R())); const you = i % 4 === 0 && injury.towards(t1); spill(t1, you || t2, .0014 + R() * R() * .0055 + (you ? .0012 : 0), w.doll); } };
   const gibs = [], fling = (w, count) => { for (let i = 0; i < count; i++) { if (gibs.length >= 90) gibs.shift(); out(w, R1() * .03, .012, R1() * .03, t1); t2.set(R1() * .8, .5 + R(), R1() * .8).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar(.7 + R() * 1.8); gibs.push({ doll: w.doll, pos: t1.clone(), vel: t2.clone(), q: new Q().random(), spin: new V3(R1(), R1(), R1()).multiplyScalar(14), size: .28 + R() * R() * 1.0, age: 0, down: false }); } };
   const stain = (x, z, size, grow = 0) => { if (stains.length >= POOLS) stains.splice(Math.max(0, stains.findIndex(s => !s.keep)), 1); const s = { x, z, rot: R() * 6.28, size, grow, age: 0, keep: grow, shape: Math.floor(R() * 4) }; stains.push(s); return s; };
 
@@ -96,7 +98,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
     const p = s.pts; if (s.follow) { const S = s.follow.pts, last = S.length - 1; for (let i = 0; i < NODES; i++) { const f = i / 4 * last, k = Math.min(last - 1, Math.floor(f)); p[i].copy(S[k]).lerp(S[k + 1], f - k); t2.set(s.off[0], 0, s.off[1]).applyQuaternion(s.follow.head.p.q); p[i].add(t2); } return; }
     if (s.tip) t1.copy(s.tip.pts.at(-1)); else out(s.a, ...s.la, t1);
     if (s.b) {
-      const end = out(s.b, ...s.lb, t2).clone(), L = t1.distanceTo(end); s.len = Math.max(s.len, L); if (L > s.brk || s.j.state === 'gone') { snapStrand(s); return; }
+      const end = out(s.b, ...s.lb, t2).clone(), L = t1.distanceTo(end); s.len = Math.max(s.len, L); if (!s.nerve && (L > s.brk || s.j.state === 'gone')) { snapStrand(s); return; }
       const slack = Math.sqrt(Math.max(0, s.len * s.len - L * L)) * .45 + L * .03; for (let i = 0; i < NODES; i++) { const f = i / 4, want = one.copy(t1).lerp(end, f); want.y = Math.max(s.r, want.y - slack * 4 * f * (1 - f)); if (i === 0 || i === 4) p[i].copy(want); else { t2.copy(p[i]).sub(s.old[i]).multiplyScalar(.86); s.old[i].copy(p[i]); p[i].add(t2).lerp(want, 1 - Math.exp(-28 * dt)); } } return;
     }
     if (t1.distanceToSquared(p[0]) < 1e-8 && s.energy < 1e-8) { if ((s.still += dt) > .4) return; } else s.still = 0;
@@ -114,11 +116,19 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
     if (!w.j.no) { dangle(w, COL.pipe(), .0125, w.side ? .10 : .045, 2, [0, .002, -.021 * (w.side ? 1 : 1)]); dangle(w, COL.meat(), .0095, w.side ? .13 : .04, 1, [.010, .002, -.010]); } };
   return {
     onWet: null, // (what, position, strength): spurts and splats, for the sound
-    gibs, strands, blood, stains, wounds, spines, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; },
+    gibs, strands, blood, stains, wounds, spines, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
     event(what, doll, j) {
       if (what === 'skin') { for (let i = 0; i < 9; i++) spill(t1.copy(j.pa).add(t2.set(R1(), R1(), R1()).multiplyScalar(.035)), t2.set(R1() * .7, .3 + R() * .7, R1() * .7), .002 + R() * .004); return; }
       if (what === 'pop') { const a = wound(doll, j, 0), b = wound(doll, j, 1); for (let i = 0; i < 31; i++) { strand(doll, j, a, b, i); strands.at(-1).j = j; } burst(a, 45, 1.7); burst(b, 30, 1.4); fling(a, 3);
         if (j.no === 0) { startSpine(doll, j, b, a); const s = spines.at(-1); for (const [r, c, off] of [[.0050, COL.cord(), [0, .017]], [.0036, COL.meat(), [.013, .006]], [.0030, COL.sinew(), [-.013, .004]]]) strands.push({ doll, a: b, la: [0, 0, 0], b: null, follow: s, off, kind: 'cord', c, flat: 1, r, pts: s.pts.slice(0, NODES).map(p => p.clone()), old: [], len: 0 }); } return; }
+      if (what === 'break') { // the jagged end of the upper half stands out through the skin
+        const o = j.out, tilt = o.clone().multiplyScalar(.86).add(t2.set(0, .52, 0)).normalize(), w = nick(doll, j, j.a, 0, o.clone().multiplyScalar(.043).add(t2.set(0, .010, 0)), o, .028, { bone: ['shaft', 1.38], bq: new Q().setFromUnitVectors(UP, tilt), bpos: o.clone().multiplyScalar(.030) }); injury.hole(j); burst(w, 60, 2.2); fling(w, 4);
+        for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28; dangle(w, i % 3 ? COL.meat() : i ? COL.sinew() : COL.fat(), .0022 + R() * .0022, .016 + R() * .030, 1, [Math.cos(a) * .022, 0, Math.sin(a) * .026]); } return; }
+      if (what === 'eyepop') { // out it comes, trailing its nerve
+        injury.socket(j); const s = nick(doll, j, j.a, 0, j.at[0].clone().add(t2.set(0, 0, .012)), new V3(0, 0, -1), .019, { bone: ['gob', .95], bpos: j.at[0].clone().add(t1.set(0, 0, .020)), jet: .45 }), e = nick(doll, j, j.b, 1, new V3(0, 0, .030), new V3(0, 0, 1), .015, { jet: 0, bleed: .4 }); for (const i of [0, 1, 6, 7, 8, 9, 10, 16, 17, 18, 19, 20]) { strand(doll, j, s, e, i); strands.at(-1).j = j; }
+        const p = out(s, 0, 0, 0, new V3()); strands.push({ doll, j, a: e, b: s, la: [0, 0, 0], lb: [0, 0, 0], kind: 'cord', nerve: true, c: COL.cord(), flat: 1, r: .0050, brk: 9, pts: Array.from({ length: NODES }, () => p.clone()), old: Array.from({ length: NODES }, () => p.clone()), len: .02, still: 0 }); burst(s, 26, 1.5); return; }
+      if (what === 'eyesnap') { const s = strands.find(s => s.nerve && s.j === j), [k, e] = wounds.filter(w => w.j === j); if (s) { Object.assign(s, { b: null, nerve: false, kind: 'cord', len: .085, energy: 1 }); s.old = s.pts.map(p => p.clone()); } dangle(e, COL.artery(), .0024, .05); dangle(e, COL.meat(), .0034, .035); for (let i = 0; i < 4; i++) dangle(k, i % 2 ? COL.meat() : COL.cord(), .0020 + R() * .0012, .025 + R() * .035); burst(k, 34, 1.7); return; }
+      if (what === 'eyestretch') { burst(wounds.find(w => w.j === j), 4, .7); return; }
       const pair = wounds.filter(w => w.j === j); if (what === 'stretch') { pair.forEach(w => burst(w, 9, .9)); if (R() < .35) fling(pair[0], 1); return; }
       if (what === 'snap') { pair.forEach(w => { burst(w, 70, 2.6); fling(w, w.side ? 4 : 7); w.bleed = 1; w.age = 0; vessels(w); }); const s = spines.find(s => s.j === j); if (s) for (let i = 0; i < 7; i++) { const p = s.pts.at(-1); strands.push({ doll, a: pair[1], la: [0, 0, 0], tip: s, b: null, kind: i ? 'mid' : 'cord', c: i < 2 ? COL.cord() : COL.meat(), flat: 1, r: i ? .0022 + R() * .002 : .0046, pts: Array.from({ length: NODES }, () => p.clone()), old: Array.from({ length: NODES }, () => p.clone().add(t2.set(R1(), 0, R1()).multiplyScalar(.004))), len: .05 + R() * .10, still: 0, energy: 1 }); } }
     },
@@ -128,13 +138,13 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
       for (const w of wounds) {
         if (w.bone) put(w.bone[0], t1.copy(w.bpos).applyQuaternion(w.p.q).add(w.p.pos), q1.copy(w.p.q).multiply(w.bq), w.bone[1]); const wet = w.j.state === 'string' ? 1 : w.bleed = Math.max(0, w.bleed - dt / 26); w.age += dt;
         // the heart's last beats: jets that weaken and slow down
-        const beat = Math.pow(Math.max(0, Math.sin(w.age * (8 - Math.min(4, w.age * .4)))), 2.5) * Math.max(0, 1 - w.age / 11) * (w.side ? .45 : 1) * (w.j.state === 'gone' ? 1 : .35); w.aim ??= [R1() * .35, R1() * .35]; if (beat < .1) w.up = false; else if (beat > .25 && !w.up && !w.side && w.j.state === 'gone') { w.up = true; this.onWet?.('spurt', w.p.pos, Math.max(.35, 1 - w.age / 13)); } if (beat > .05) for (let i = 0; i < 3; i++) { out(w, .017, .010, .012, t1); t2.set(w.aim[0] + R1() * .07, 1, w.aim[1] + R1() * .07).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar((.5 + 2.1 * beat) * (.92 + R() * .16)); t1.addScaledVector(t2, -dt * i / 3); spill(t1, t2.addScaledVector(w.p.vel, .7), .0018 + R() * .0026 * beat); }
+        const beat = Math.pow(Math.max(0, Math.sin(w.age * (8 - Math.min(4, w.age * .4)))), 2.5) * Math.max(0, 1 - w.age / 11) * (w.side ? .45 : 1) * (w.j.state === 'gone' ? 1 : w.j.state === 'broken' ? .7 : .35) * (w.jet ?? 1); w.aim ??= [R1() * .35, R1() * .35]; if (beat < .1) w.up = false; else if (beat > .25 && !w.up && !w.side && (w.j.state === 'gone' || w.j.state === 'broken')) { w.up = true; this.onWet?.('spurt', w.p.pos, Math.max(.35, 1 - w.age / 13)); } if (beat > .05) for (let i = 0; i < 3; i++) { out(w, .017, .010, .012, t1); t2.set(w.aim[0] + R1() * .07, 1, w.aim[1] + R1() * .07).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar((.5 + 2.1 * beat) * (.92 + R() * .16)); t1.addScaledVector(t2, -dt * i / 3); spill(t1, t2.addScaledVector(w.p.vel, .7), .0018 + R() * .0026 * beat, w.doll); }
         if (wet > 0 && R() < dt * 48 * wet) { out(w, R1() * .03, .012, R1() * .03, t1); spill(t1, t2.copy(w.p.vel).multiplyScalar(.6).add(one.set(R1() * .15, 0, R1() * .15)), .002 + R() * .0035); }
         out(w, 0, .01, 0, t1); if (wet > 0 && t1.y < .16) { if (!w.pool || Math.hypot(w.pool.x - t1.x, w.pool.z - t1.z) > w.pool.size * .8 + .03) w.pool = stain(t1.x, t1.z, .02, 1); w.pool.size = Math.min(.10 + w.R * 2.6, w.pool.size + dt * (.02 + w.R * .35) * wet); w.pool.age = 0; } // a pool spreads under a wound on the ground
       }
       for (const s of [...strands]) runStrand(s, dt); for (let i = strands.length - 1; i >= 0; i--) if (strands[i].dead) strands.splice(i, 1); if (strands.length > MAX) strands.splice(0, strands.length - MAX);
       strands.forEach((s, k) => { for (let i = 0; i < NODES; i++) { const p = s.pts[i]; C[i].setXYZW(k, p.x, p.y, p.z, radius(s, i)); } tint.setXYZW(k, ...s.c, s.flat); }); g.instanceCount = strands.length; mesh.visible = twin.visible = strands.length > 0; if (strands.length) for (const a of [...C, tint]) { a.clearUpdateRanges(); a.addUpdateRange(0, strands.length * 4); a.needsUpdate = true; }
-      let nd = 0; for (let i = blood.length - 1; i >= 0; i--) { const b = blood[i]; b.age += dt; b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); if (b.pos.y < .004 || b.age > 4) { if (b.age <= 4) stain(b.pos.x, b.pos.z, b.r * (7 + R() * 9)); blood.splice(i, 1); continue; } const v = b.vel.length(); q1.setFromUnitVectors(UP, t1.copy(b.vel).divideScalar(v || 1)); drops.I.setMatrixAt(nd++, m4.compose(b.pos, q1, one.set(b.r * .8, b.r * (1 + Math.min(4.5, v * 1.1)), b.r * .8))); }
+      turn++; injury.update(dt, physics); let nd = 0; for (let i = blood.length - 1; i >= 0; i--) { const b = blood[i]; b.age += dt; b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); if (b.pos.y < .004 || b.age > 4) { if (b.age <= 4) stain(b.pos.x, b.pos.z, b.r * (7 + R() * 9)); blood.splice(i, 1); continue; } if ((i + turn & 1) && b.age > .03 && injury.lands(b)) { blood.splice(i, 1); continue; } const v = b.vel.length(); q1.setFromUnitVectors(UP, t1.copy(b.vel).divideScalar(v || 1)); drops.I.setMatrixAt(nd++, m4.compose(b.pos, q1, one.set(b.r * .8, b.r * (1 + Math.min(4.5, v * 1.1)), b.r * .8))); }
       drops.I.count = drops.R.count = nd; drops.I.instanceMatrix.needsUpdate = true;
       for (let i = stains.length - 1; i >= 0; i--) { const s = stains[i]; s.age += dt; if (s.age > 60) stains.splice(i, 1); } let ns = 0; for (const s of stains) { splats.I.setMatrixAt(ns, m4.compose(t1.set(s.x, .003 + ns * .000012, s.z), q1.setFromAxisAngle(UP, s.rot), one.setScalar(s.size))); splats.fade.setX(ns++, Math.min(1, (60 - s.age) / 8) * .94 + s.shape); }
       splats.I.count = splats.R.count = ns; splats.I.instanceMatrix.needsUpdate = splats.fade.needsUpdate = true;
