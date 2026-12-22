@@ -50,7 +50,7 @@ S = {
   'plop': [one(f'squish_0{n}.mp3', .35, 120) for n in ('1_0', '2', '3', '6')],
   'body': [one('hit_04.ogg', .4, 40, 3500), one('sfx100v2_hit_02.ogg', .4, 40, 3500), one('sfx100v2_hit_01.ogg', .4, 40, 3500), one('bfh1_hit_07.ogg', .4, 40, 3500)],
   'grass': [one(f'Fantozzi-Sand{n}.flac', .4, 90, 9000) for n in ('L1', 'L2', 'L3', 'R1', 'R2', 'R3')],
-  'pat': [one(f'drop_00{n}.ogg', .2, 50, 5000) for n in (2, 3, 4)] + [one('bfh1_wood_hit_02.ogg', .2, 40, 2500)],
+  'pat': [one(f'{n}.ogg', .16, 45, 650) for n in ('sfx100v2_hit_01', 'sfx100v2_hit_02', 'hit_04', 'wood_hit_09')],
   'board': [one(f'sfx100v2_footstep_wood_0{n}.ogg', .3) for n in (1, 2, 3, 4)],
   'crate': [one(f'wood_{n}.ogg', .4) for n in ('hit_05', 'hit_07', 'hit_08', 'slam_04', 'hammer_01')],
   'stick': [one(f'wood_{n}.ogg', .35) for n in ('hit_03', 'hit_04', 'slam_02', 'falling_04')],

@@ -1,5 +1,5 @@
 // Every sound is a recording: tools/sounds.py packs them into one file, cut up here by assets/sounds.json.
-const V = '?v=13', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
+const V = '?v=14', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
 let ac, master, bank, table, playing = []; const last = {}, R = Math.random;
 export function unlockAudio() {
   if (ac) { ac.resume(); return; }

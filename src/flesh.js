@@ -1,6 +1,6 @@
 // How torn flesh looks: the peeling skin edge, the wounds that close each cut, wet meat, bone and blood.
 import * as THREE from 'three';
-const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=13';
+const f3 = v => `vec3(${v.map(x => x.toFixed(5)).join(',')})`, V = '?v=14';
 const T = { Float32Array, Int8Array, Uint8Array, Uint16Array };
 
 export async function loadFlesh() {
