@@ -28,7 +28,6 @@ let colour = 0, rgb = [0, 0, 0], channel = 0, world = null;
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} }, hex = c => '#' + c.getHexString();
 const paint = (name, fur, tip, skin) => {
   U.uFur.value.set(fur); U.uTip.value.set(tip); U.uSkin.value.set(skin); save('fur', colour); save('rgb', rgb.join(''));
-  document.querySelectorAll('#furs button').forEach((b, k) => b.setAttribute('aria-pressed', k === colour));
   screen = { name, fur: hex(U.uFur.value), tip: hex(U.uTip.value) }; redraw();
 };
 let screen = null; const redraw = () => world?.computer.draw({ ...screen, rgb, channel });
@@ -37,7 +36,6 @@ const setRGB = v => {
   colour = -1; rgb = v; const s = rgb.map(d => d / 9), css = c => `rgb(${c.map(x => Math.round(x * 255)).join(',')})`, mix = (c, t, k) => c.map((x, i) => x + (t[i] - x) * k);
   paint('Custom', css(mix(s, [.16, .15, .15], .12)), css(mix(s, [1, 1, 1], .34)), css(mix([.79, .75, .72], s, .10)));
 };
-PALETTE.forEach((p, i) => { const b = document.createElement('button'); b.type = 'button'; b.title = b.ariaLabel = p[0]; b.style.background = `linear-gradient(135deg, ${p[2]}, ${p[1]})`; b.onclick = () => { setColour(i); sfx.pop(); }; $('furs').append(b); });
 
 const loco = new Locomotion(); world = createWorld(scene, U, PALETTE); loco.boxes.push(...world.boxes);
 { let f = 0, m = ''; try { f = +localStorage.getItem('fur') || 0; m = localStorage.getItem('rgb') || ''; } catch {} f === -1 && /^\d{3}$/.test(m) ? setRGB([...m].map(Number)) : setColour(f < 0 ? 0 : f); }
@@ -51,7 +49,7 @@ avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avat
 /* ---------- shared player state (rig-local) ---------- */
 let rigYaw = 0, mode = 'menu', third = true, snapReady = true;
 const headL = new V3(0, 1.6, 0), headQL = new THREE.Quaternion(), handsL = [new V3(.27, 1.03, -.25), new V3(-.27, 1.03, -.25)];
-const hand = [0, 1].map(() => ({ palm: new V3(), fwd: new V3(0, 0, -1), up: new V3(0, 1, 0), curl: [.2, .25, .2], fwdL: new V3(0, 0, -1), upL: new V3(0, 1, 0), want: [.2, .25, .2], source: null, prev: [] }));
+const hand = [0, 1].map(() => ({ palm: new V3(), fwd: new V3(0, 0, -1), up: new V3(0, 1, 0), curl: [.2, .25, .2], fwdL: new V3(0, 0, -1), upL: new V3(0, 1, 0), want: [.2, .25, .2], source: null }));
 const rigQ = new THREE.Quaternion(), toWorld = p => p.clone().applyQuaternion(rigQ).add(loco.pos);
 const turn = a => { const h = toWorld(headL); rigYaw += a; rigQ.setFromAxisAngle(Y, rigYaw); loco.pos.add(h.sub(toWorld(headL))); hand.forEach((_, i) => { loco.hands[i].last.sub(h2()).applyAxisAngle(Y, a).add(h2()); loco.hands[i].touching = false; }); loco.turned(a); loco.rebase(headL, handsL, toWorld); };
 const h2 = () => toWorld(headL);
@@ -77,8 +75,6 @@ function readXR(frame) {
     const gp = src.gamepad; if (!gp) continue; const B = gp.buttons, tr = B[0]?.value || 0, sq = B[1]?.value || 0;
     H.want[0] = .10 + tr * .85; H.want[1] = .13 + sq * .82;
     H.want[2] = [3, 4, 5, 6].some(k => B[k]?.touched || B[k]?.pressed) ? .75 : .05 + sq * .2;
-    const edge = k => { const d = !!B[k]?.pressed, was = H.prev[k]; H.prev[k] = d; return d && !was; };
-    if (edge(4)) { setColour(colour + 1); sfx.pop(); buzz(i, .3, 25); }
     if (i === 0) { const x = gp.axes[2] ?? gp.axes[0] ?? 0; if (snapReady && Math.abs(x) > .7) { turn(-Math.sign(x) * Math.PI / 4); snapReady = false; } else if (Math.abs(x) < .35) snapReady = true; }
   }
   // a controller that has not reported yet just hangs by the player's side
@@ -184,7 +180,7 @@ $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domE
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
   if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyC') { setColour(colour + 1); sfx.pop(); }
+  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third;
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 let drag = false; const cv = renderer.domElement;

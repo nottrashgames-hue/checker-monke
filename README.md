@@ -6,11 +6,10 @@ A WebXR ape game with arm-swing locomotion on an endless light/dark green checke
 | --- | --- |
 | Push hands off the ground | Move, run, jump |
 | Right stick left/right | Snap turn |
-| A / X | Change fur colour |
 | Poke the computer's keys with your index finger | Pick a ready-made colour, or mix one from red, green and blue (0-9) |
 | Trigger / grip / thumb | Curl fingers |
 
-Desktop: WASD, Shift to run, Space to jump, V for view, C for colour. Click the computer's keys to use it.
+Desktop: WASD, Shift to run, Space to jump, V for view. Click the computer's keys to use it.
 
 The mirror and the computer stay in one spot, right in front of where you start.
 

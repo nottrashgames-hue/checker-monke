@@ -13,6 +13,5 @@ export function tap(side, power, what) {
   const o = ac.createOscillator(); o.frequency.setValueAtTime((wood ? 330 : 150) * r, t); o.frequency.exponentialRampToValueAtTime(wood ? 190 : 55, t + .09);
   const h = ac.createGain(); h.gain.setValueAtTime(.7 * p, t); h.gain.exponentialRampToValueAtTime(.001, t + .13); o.connect(h).connect(pan); o.start(t); o.stop(t + .15);
 }
-export function pop() { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(880, t + .07); g.gain.setValueAtTime(.22, t); g.gain.exponentialRampToValueAtTime(.001, t + .14); o.connect(g).connect(master); o.start(t); o.stop(t + .15); }
 export function key(what) { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); tap(2, .15, 'wood'); o.type = 'square'; o.frequency.value = { digit: 740, channel: 560, preset: 880 }[what]; g.gain.setValueAtTime(.05, t); g.gain.exponentialRampToValueAtTime(.001, t + .08); o.connect(g).connect(master); o.start(t); o.stop(t + .09); }
 export const suspendAudio = () => ac?.suspend(), resumeAudio = () => ac?.resume();
