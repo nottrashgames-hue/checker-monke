@@ -4,6 +4,7 @@ import { createAvatar, PALM } from './avatar.js';
 import { Locomotion, BODY_H } from './locomotion.js';
 import { createWorld } from './world.js';
 import { createPhysics } from './physics.js';
+import { loadFlesh } from './flesh.js';
 import { createItems, loadSculpts } from './items.js';
 import * as sfx from './audio.js';
 
@@ -45,8 +46,8 @@ world.computer.onKey = ([what, n], side) => {
   if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics, sculpts] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'ball', 'shaft', 'hole', 'vertebra'])]);
-const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
+const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'ball', 'shaft', 'socket', 'vertebra', 'gob']), loadFlesh()]);
+const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
 /* ---------- shared player state (rig-local) ---------- */

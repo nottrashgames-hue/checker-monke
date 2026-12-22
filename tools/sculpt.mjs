@@ -286,12 +286,19 @@ const vertebra = (x, y, z, h) => { const Y = y - h; let d = smax(Math.hypot(x, z
 const spine = (x, y, z) => vertebra(x, y, z, 0) + lump(x, y, z, 480) * .0005;
 const discs = (x, y, z) => smax(Math.hypot(x, z * 1.1) - .0146, Math.abs(y + .0128) - .0052, .003) + lump(x, y, z, 700) * .0007;
 const SCRAPS = bundles(9, 200, .019, .006, .0048).map(m => ({ a: [m.a[0], -.012, m.a[2]], b: [m.b[0] * .85, .004 + m.b[1], m.b[2] * .85], r: m.r })), scraps = (x, y, z) => { let d = 9; for (const m of SCRAPS) d = smin(d, cone(x, y, z, m.a, m.b, m.r, m.r * .4), .002); return d + lump(x, y, z, 600) * .0010; };
-const WET = [[flesh, fleshCol, 1, 0, [[-.060, -.036, -.060], [.060, .040, .060]], 1100], [fatRim, p => blend(FAT, [.34, .02, .015], lump(...p, 300) * .9 + .62), .9, 0, [[-.056, -.022, -.056], [.056, .016, .056]], 320], [cords, p => blend(SINEW, MEAT, .4 - p[1] * 9), .9, 0, [[-.050, -.018, -.050], [.050, .046, .050]], 130]];
+// gristle and torn meat that clings to the root of a bone
+const CLING = bundles(11, 300, .0165, .024, .0056).map(m => ({ a: [m.a[0], -.020, m.a[2]], b: [m.b[0] * .72, m.b[1] - .002, m.b[2] * .72], r: m.r })), cling = (x, y, z) => { let d = 9; for (const m of CLING) d = smin(d, cone(x, y, z, m.a, m.b, m.r, m.r * .35), .003); return d + lump(x, y * .4, z, 700) * .0009; };
+const clingCol = p => blend(fleshCol(p), SINEW, lump(...p, 300) > .3 ? .6 : 0), CL = [cling, clingCol, 1, 0, [[-.034, -.030, -.034], [.034, .034, .034]], 420];
+// the empty socket a joint came out of: a gristle ring round a smooth cup
+const cup = (x, y, z) => { const a = Math.atan2(z, x), rim = Math.hypot(Math.hypot(x, z) - .0215, y - .006 - .0020 * Math.sin(a * 3)) - .0056 - .0010 * Math.sin(a * 7 + 1), bowl = smax(ell(x, y, z, [0, -.006, 0], [.0250, .0150, .0250]), -sph(x, y, z, [0, .0190, 0], .0225), .003); return smin(rim, bowl, .004) + lump(x, y, z, 480) * .0005; };
+const cupCol = p => { const R = Math.hypot(p[0], p[2]); return blend(blend([.70, .66, .60], [.52, .20, .17], sstep(.014, .024, R)), [.24, .008, .010], (lump(...p, 230) * .5 + .5) * .75); };
+const gob = (x, y, z) => { let d = ell(x, y, z, [0, 0, 0], [.0165, .0100, .0125]); d = smin(d, cone(x, y, z, [.004, 0, 0], [.024, .004, .006], .0070, .0024), .005); d = smin(d, cone(x, y, z, [-.006, 0, .002], [-.021, -.003, -.009], .0062, .0020), .005); d = smin(d, sph(x, y, z, [-.004, .006, .006], .0070), .004); return d + lump(x, y, z, 420) * .0016 + lump(x * .5, y, z, 1000) * .0006; };
 const STUMPS = {
-  ball: [...WET, [ballBone, ballCol, .85, 0, [[-.026, -.034, -.026], [.026, .068, .026]], 380]],
-  shaft: [...WET, [snapped, boneCol(.012, .046), .75, 0, [[-.017, -.028, -.017], [.017, .052, .017]], 380], [marrow, p => blend([.20, .006, .008], [.42, .06, .03], lump(...p, 700)), 1, 0, [[-.012, -.006, -.012], [.012, .026, .012]], 60]],
-  hole: WET,
-  vertebra: [[spine, boneCol(-.016, .010), .85, 0, [[-.036, -.014, -.022], [.036, .014, .042]], 320], [discs, p => blend([.62, .50, .43], [.40, .03, .02], lump(...p, 420) * .8 + .3), 1, 0, [[-.018, -.022, -.018], [.018, -.004, .018]], 80], [scraps, fleshCol, 1, 0, [[-.032, -.024, -.032], [.032, .020, .032]], 210]],
+  ball: [CL, [ballBone, ballCol, .85, 0, [[-.026, -.034, -.026], [.026, .068, .026]], 760]],
+  shaft: [CL, [snapped, boneCol(.012, .046), .75, 0, [[-.017, -.028, -.017], [.017, .052, .017]], 820], [marrow, p => blend([.20, .006, .008], [.42, .06, .03], lump(...p, 700)), 1, 0, [[-.012, -.006, -.012], [.012, .026, .012]], 60]],
+  socket: [[cup, cupCol, .9, 0, [[-.034, -.026, -.034], [.034, .018, .034]], 520], [cords, p => blend(SINEW, MEAT, .4 - p[1] * 9), .9, 0, [[-.050, -.018, -.050], [.050, .046, .050]], 200]],
+  gob: [[gob, p => blend(fleshCol([p[0], .01, p[2]]), FAT, lump(...p, 190) > .45 ? .7 : 0), 1, 0, [[-.030, -.018, -.022], [.032, .020, .022]], 220]],
+  vertebra: [[spine, boneCol(-.016, .010), .85, 0, [[-.036, -.014, -.022], [.036, .014, .042]], 420], [discs, p => blend([.62, .50, .43], [.40, .03, .02], lump(...p, 420) * .8 + .3), 1, 0, [[-.018, -.022, -.018], [.018, -.004, .018]], 80], [scraps, fleshCol, 1, 0, [[-.032, -.024, -.032], [.032, .020, .032]], 210]],
 };
 const MODEL = STUMPS[process.argv[2]] ?? GUN;
 const gunAll = (x, y, z) => { let d = 9; for (const g of MODEL) if (!g[3]) d = Math.min(d, g[0](x, y, z)); return d; };
@@ -312,7 +319,7 @@ function gunAo(p, n) {
   return o / w;
 }
 
-// usage: node tools/sculpt.mjs head|body|gun|ball|shaft|hole|vertebra   (independent, so `npm run sculpt` runs both at once)
+// usage: node tools/sculpt.mjs head|body|gun|ball|shaft|socket|vertebra|gob   (independent, so `npm run sculpt` runs both at once)
 const part = process.argv[2], hard = part === 'gun' || part in STUMPS, t0 = Date.now();
 const m = hard ? buildGun() : part === 'head'
   ? build('head', headField, [-.18, -.18, -.18], [.18, .23, .21], .004, 9000, false)

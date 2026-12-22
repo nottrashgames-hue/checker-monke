@@ -1,0 +1,1 @@
+{"layout":{"position":{"t":"Float32Array","o":0,"n":450},"normal":{"t":"Int8Array","o":1800,"n":450},"ao":{"t":"Uint8Array","o":2252,"n":150},"color":{"t":"Uint8Array","o":2404,"n":450},"fx":{"t":"Uint8Array","o":2856,"n":300},"index":{"t":"Uint16Array","o":3156,"n":888}}}

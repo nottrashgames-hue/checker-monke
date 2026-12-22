@@ -66,7 +66,7 @@ function barrelGeo() {
 // the gun is sculpted by tools/sculpt.mjs
 export async function loadSculpts(names) { return Object.fromEntries(await Promise.all(names.map(async n => [n, await loadSculpt(n)]))); }
 async function loadSculpt(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=10`).then(r => r.json()), fetch(`assets/${name}.bin?v=10`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=11`).then(r => r.json()), fetch(`assets/${name}.bin?v=11`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
@@ -105,7 +105,7 @@ function woodTexture() {
 
 /* ---------- everything on screen ---------- */
 const APPEAR = .55; // seconds a spawned thing takes to materialise
-export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpts, avatar, U, palette }) {
+export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpts, flesh, avatar, U, palette }) {
   const map = woodTexture(), refl = new THREE.Group(); refl.matrixAutoUpdate = false; refl.matrix.copy(reflMatrix); scene.add(refl);
   const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true }), fadeMat = new THREE.MeshLambertMaterial({ map, vertexColors: true, transparent: true });
   // spawned things are printed from the bottom up behind a bright scan line
@@ -116,10 +116,10 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
   fades(fadeMat);
   const gunMat = gunMaterial();
   // one instanced mesh per kind and its mirror image, which shares the same matrices
-  const batch = (geo, m, n, fade) => {
+  const batch = (geo, m, n, fade, twin) => {
     if (fade) geo.setAttribute('aFade', new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1), 1).setUsage(THREE.DynamicDrawUsage));
     const I = new THREE.InstancedMesh(geo, m, n); I.count = 0; I.frustumCulled = false; I.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(I);
-    const rm = Object.assign(m.clone(), stencil); if (m === solid) appears(rm); else if (m === gunMat) gunMaterial(rm); else if (fade) fades(rm); const R = new THREE.InstancedMesh(geo, rm, 1); R.instanceMatrix = I.instanceMatrix; R.count = 0; R.frustumCulled = false; R.renderOrder = m.transparent ? 12.5 : 12; refl.add(R); return { I, R, fade: geo.attributes.aFade };
+    const rm = twin ?? Object.assign(m.clone(), stencil); if (twin); else if (m === solid) appears(rm); else if (m === gunMat) gunMaterial(rm); else if (fade) fades(rm); const R = new THREE.InstancedMesh(geo, rm, 1); R.instanceMatrix = I.instanceMatrix; R.count = 0; R.frustumCulled = false; R.renderOrder = m.transparent ? 12.5 : 12; refl.add(R); return { I, R, fade: geo.attributes.aFade };
   };
   const geos = { crate: crateGeo(), chair: chairGeo(), barrel: barrelGeo(), gun: sculpts.gun };
   const B = {}; for (const k in geos) B[k] = k === 'gun' ? batch(geos[k], gunMat, 1) : batch(geos[k], solid, 32, true); for (const k in DEBRIS) B[k] = batch(debrisGeo(k), fadeMat, 120, true);
@@ -159,8 +159,8 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
   const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.anisotropy = 4; const plate = new THREE.Mesh(new THREE.PlaneGeometry(.27, .152), new THREE.MeshBasicMaterial({ map: st })); plate.position.copy(new V3(0, .300, .112).applyQuaternion(sq).add(sp)); plate.quaternion.copy(sq).multiply(new Q().setFromEuler(E(-.35, 0, 0))); scene.add(plate);
   const home = { pos: new V3(-.005, .505, 0).applyQuaternion(sq).add(sp), q: sq.clone().multiply(new Q().setFromAxisAngle(UP, Math.PI / 2)) };
 
-  const dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR }); geos.doll = dolls.ghost;
-  const gore = createGore(scene, { refl, stencil, batch, flesh: gunMat, sculpts });
+  const dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR, flesh }); geos.doll = dolls.ghost;
+  const gore = createGore(scene, { refl, stencil, batch, flesh, sculpts, U });
   const menuUi = createMenu(geos, mat, { doll: dolls.mini() }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
   /* aim preview */
   const holo = { uT: { value: 0 } }, shine = (vs, fs, side) => new THREE.ShaderMaterial({ uniforms: holo, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side, vertexShader: `varying vec3 vL,vN,vV; void main(){vL=position;vec4 e=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vV=-e.xyz;${vs}gl_Position=projectionMatrix*e;}`, fragmentShader: `uniform float uT; varying vec3 vL,vN,vV; void main(){${fs}\n#include <colorspace_fragment>\n}` });

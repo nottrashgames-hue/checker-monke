@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { woundMaterial } from './flesh.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4;
 const TYPES = { Float32Array, Int8Array, Uint8Array, Uint16Array };
 const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 joints, elbow helper, twist at the wrist, wrist helper
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=10`).then(r => r.json()), fetch(`assets/${name}.bin?v=10`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=11`).then(r => r.json()), fetch(`assets/${name}.bin?v=11`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -40,29 +41,23 @@ const bodyMask = `
   skin = min(skin, -vPalm);
   float ink = 0., shade = 1.;`;
 
-// ragdolls can be torn: uTear is one number per joint (neck; right shoulder, elbow, wrist; left the same), 0 whole, 1 off.
-// Which side of a joint a vertex is on comes from its bone weights, so the rip follows the sculpt's own skinning.
-const tearVertex = `
-#ifdef USE_SKINNING
-  vec4 si = skinIndex; vCut = vec3(0.); vGash = vec3(0.); float bone0 = position.x > 0. ? 2. : 16.; int j0 = position.x > 0. ? 1 : 4;
-  for (int k = 0; k < 3; k++) { float T = uTear[j0 + k]; if (T <= 0.) continue; float K = float(k), far = 0.; for (int c = 0; c < 4; c++) far += skinWeight[c] * clamp(seg(si[c]) - K, 0., 1.);
-    vGash[k] = 1. - abs(far - .5) * 2.; if (T < 1.) continue; float side = step(.5, far); vCut[k] = side;
-    for (int c = 0; c < 4; c++) { float g = seg(si[c]); if (side > .5 && g < K + .75) si[c] = bone0 + (k == 0 ? 0. : k == 1 ? 1. : 4.); if (side < .5 && g > K + .25) si[c] = k == 0 ? 0. : bone0 + K - 1.; } }
-  mat4 boneMatX = getBoneMatrix(si.x), boneMatY = getBoneMatrix(si.y), boneMatZ = getBoneMatrix(si.z), boneMatW = getBoneMatrix(si.w);
-#endif`;
-const tearPars = `uniform float uTear[7]; varying vec3 vCut; varying vec3 vGash; float seg(float b){ if(b<1.5) return 0.; float k=mod(b-2.,14.); return k<.5?1.:k<3.5?2.:k<10.5?3.:k<11.5?1.5:k<12.5?2.:2.5; }`;
-export function furMaterial(head, U, stencil, scan) {
-  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, side: scan ? THREE.DoubleSide : THREE.FrontSide, ...stencil });
+// `torn` is what flesh.js knows about the ragdolls' joints; the player's own ape never comes apart
+export function furMaterial(head, U, stencil, scan, torn) {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, side: torn ? THREE.DoubleSide : THREE.FrontSide, ...stencil });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
       attribute float ao; attribute float palm; attribute vec3 furPos; attribute vec3 furNormal;
-      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; ${scan ? tearPars : ''}`)
-      .replace('#include <skinbase_vertex>', scan ? tearVertex : '#include <skinbase_vertex>')
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; ${torn ? `attribute vec4 cut; attribute float piece; ${torn}` : ''}`)
+      .replace('#include <skinbase_vertex>', torn ? `#ifdef USE_SKINNING
+        vec4 si = own(skinIndex, piece, position.x); mat4 boneMatX = getBoneMatrix(si.x), boneMatY = getBoneMatrix(si.y), boneMatZ = getBoneMatrix(si.z), boneMatW = getBoneMatrix(si.w);
+      #endif` : '#include <skinbase_vertex>')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+      ${torn ? 'if (piece > 3.5 && uTorn[0].x >= 1.) gl_Position = vec4(2.,2.,2.,1.); // the bit of neck inside the head' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal;`);
+      vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal; ${torn ? 'transformed = peel(transformed, cut);' : ''}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; ${scan ? 'uniform float uTear[7]; varying vec3 vCut; varying vec3 vGash;' : ''} uniform vec2 uBlood;
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; ${torn ?? ''} uniform vec2 uBlood;
       uniform sampler2D uFurTex, uNoise; uniform float uScan; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
       float gFuzz, gGore, f0;`)
       .replace('#include <color_fragment>', `
@@ -76,12 +71,12 @@ export function furMaterial(head, U, stencil, scan) {
       vec3 c = mix(fur, hide, sk);
       c = mix(c, vec3(.018,.014,.016), ink*.94);
       float gore = 0.;
-      ${scan ? `vec3 q = vec3(abs(vRest.x), vRest.yz); int j0 = vRest.x > 0. ? 1 : 4; float rag = (blot-.5)*.085 + (f-.5)*.035;
-        ${head ? '' : 'if (uTear[0] >= 1. && vRest.y > -.158 + rag*.35 && q.x < .10) discard; if (any(greaterThan(vCut, vec3(.01))) && any(lessThan(abs(vCut-.5), vec3(.49)))) discard;'}
-        gore = max(gore, min(1., uTear[0]*1.4) * (1.-smoothstep(.02, .05+.075*uTear[0], distance(q, vec3(0.,-.135,.072)) - ${head ? '.045' : '.055'} + rag)));
-        ${head ? '' : `for (int k=0;k<3;k++) { float T = uTear[j0+k]; vec3 J = k==0 ? vec3(.142,-.215,.072) : k==1 ? vec3(.3533,-.4418,.072) : vec3(.5646,-.6687,.072);
-          gore = max(gore, min(1., T*1.4) * (1.-smoothstep(.02, .035+.070*T, distance(q, J) - .042 + rag))); gore = max(gore, smoothstep(1.06-T*.95, 1.12-T*.95, vGash[k] + rag*3.)*step(.001,T)); }`}
-        float wet = texture2D(uNoise, vFp.xy*5.+vFp.z*3.).r; c = mix(c, mix(vec3(.13,.002,.003), vec3(.36,.018,.014), smoothstep(.35,.7,wet)), gore*.96);
+      ${torn ? `{ float fleck = texture2D(uNoise, vFp.xy*7.+vFp.z*5.).r, soaked = 0.;
+        for (int j=0;j<7;j++) { vec4 T = uTorn[j]; if (T.x <= 0. || (j > 0 && (vRest.x > 0.) != (j < 4))) continue; vec3 q = vRest - ${head ? 'jB' : 'jA'}[j]; ${head ? 'if (j > 0) break;' : ''} float R = jR[j].${head ? 'y' : 'x'}, d = max(abs(dot(q, jN[j])), length(q) - R), soak = T.z;
+          float wide = T.x*.045 + soak*.060; gore = max(gore, 1.-smoothstep(wide*.55, wide+.004, d + (blot-.5)*(.03+.07*soak) + (f-.5)*.022));
+          bool limb = j > 0 && dot(q, jN[j]) > 0.; float below = limb ? max(0., dot(q, vec3(vRest.x > 0. ? .6816 : -.6816, -.7317, 0.)) - .02) : jA[j].y - vRest.y, side = limb ? 0. : length(q.xz) - R*1.05, lane = limb ? (q.x*.7317 + q.y*(vRest.x > 0. ? .6816 : -.6816))*2.4 + q.z*2.1 : q.x*2.6 + q.z*2.2, drip = textureLod(uNoise, vec2(lane, .37 + float(j)*.21 + below*.22), 1.).r; gore = max(gore, step(.001,soak) * smoothstep(.0,.05, drip - .43 - below*.42/(.20+soak*2.2) - max(0.,side)*4. + (f-.5)*.10) * smoothstep(-.02,.0,below)); soaked = max(soaked, soak); }
+        gore = max(gore, smoothstep(.655,.675,fleck + .02*soaked)*soaked);
+        c = mix(c, mix(vec3(.055,.001,.002), vec3(.30,.010,.009), smoothstep(.15,.85,f)*.75+.25*fleck), gore*.97); }
         if (!gl_FrontFacing) { c = vec3(.17,.006,.006); gore = 1.; }` : head ? '' : `
         float hb = uBlood[vRest.x > 0. ? 0 : 1]; if (hb > 0.) { float reach = dot(vec3(abs(vRest.x), vRest.yz) - vec3(.5646,-.6687,.072), vec3(.6816,-.7317,0.)); float b2 = texture2D(uNoise, vFp.xy*2.3+vFp.z*1.7).r;
           gore = smoothstep(1.-hb*1.05, 1.18-hb*1.05, smoothstep(-.10,.05,reach)*.75 + (b2-.5)*1.3 + (f-.5)*.3) * smoothstep(-.12,-.02,reach); c = mix(c, vec3(.24,.006,.007), gore*.92); }`}
@@ -95,7 +90,7 @@ export function furMaterial(head, U, stencil, scan) {
         vec3 hot=vec3(.10,.85,1.); outgoingLight=line<0.?hot*1.1:mix(outgoingLight,hot*1.5+.35,exp(-line*22.)); }` : ''}
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'fur' + head + !!scan;
+  m.customProgramCacheKey = () => 'fur' + head + !!scan + !!torn;
   return m;
 }
 
@@ -137,21 +132,23 @@ export async function createAvatar(U, reflStencil) {
   }));
   const pivots = [NECK, BELLY];
   for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E, a.W, a.W); }
-  const makeSkeleton = () => new THREE.Skeleton(pivots.map(() => new THREE.Bone()), pivots.map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
+  // ragdolls get one more bone: the head, which the neck's wound hangs on
+  const makeSkeleton = (more = []) => new THREE.Skeleton([...pivots, ...more].map(() => new THREE.Bone()), [...pivots, ...more].map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
   const skeleton = makeSkeleton(), bones = skeleton.bones;
 
-  function instance(stencil, skel = skeleton, u = U, gaze = gazeU, low = false) {
+  function instance(stencil, skel = skeleton, u = U, gaze = gazeU, low = false, doll = null) {
     const root = new THREE.Group(), hg = new THREE.Group(); hg.matrixAutoUpdate = false;
-    const bm = new (skel ? THREE.SkinnedMesh : THREE.Mesh)(low ? body.low : body.g, furMaterial(false, u, stencil, low));
+    const bm = new (skel ? THREE.SkinnedMesh : THREE.Mesh)(doll?.body ?? (low ? body.low : body.g), furMaterial(false, u, stencil, low, doll?.glsl));
     if (skel) { bm.bindMode = 'detached'; bm.bind(skel, new M4()); } bm.frustumCulled = false;
-    const hm = new THREE.Mesh(low ? head.low : head.g, furMaterial(true, u, stencil, low)); hg.add(hm);
+    const hm = new THREE.Mesh(doll?.head ?? (low ? head.low : head.g), furMaterial(true, u, stencil, low, doll?.glsl)); hg.add(hm);
     for (const s of [1, -1]) {
       const c = v(head.meta.eye.c); c.x *= s;
       const e = new THREE.Mesh(low ? smallEye : new THREE.SphereGeometry(head.meta.eye.r, 28, 20), eyeMaterial(gaze, stencil)); e.position.copy(c); e.scale.z = .46; // flat, button-like eyes
       hg.add(e);
     }
+    let wounds = null; if (doll) { const m = woundMaterial(doll, u, stencil); wounds = doll.gores.map(g => { const w = new THREE.SkinnedMesh(g, m); w.bindMode = 'detached'; w.bind(skel, new M4()); w.visible = false; root.add(w); return w; }); }
     root.add(bm, hg); root.traverse(o => { o.frustumCulled = false; if (stencil) o.renderOrder = 12; });
-    return { root, head: hg };
+    return { root, head: hg, wounds };
   }
   const real = instance(null), refl = instance(reflStencil);
   refl.root.matrixAutoUpdate = false;
