@@ -127,7 +127,7 @@ function readDesktop(dt, demo) {
 /* ---------- frame ---------- */
 const headW = new V3(), headQW = new THREE.Quaternion(), camP = new V3(), camT = new V3(), camPos = new V3(0, 1, -2), camLook = new V3(); let orbit = 0;
 function clearGround(H, p) { // fingers lie flat on a surface rather than sinking into it
-  const len = .165, minY = -(p.y - .022) / len; if (H.fwd.y < minY && minY > -1) { const m = Math.max(minY, -.95), h = Math.hypot(H.fwd.x, H.fwd.z); if (h < .15) H.fwd.addScaledVector(gx.set(0, 0, -1).applyQuaternion(headQW).setY(0).normalize(), .3); const k = Math.sqrt(1 - Math.min(m * m, .99)) / Math.hypot(H.fwd.x, H.fwd.z); H.fwd.set(H.fwd.x * k, m, H.fwd.z * k).normalize(); }
+  const len = .140, minY = -(p.y - .019) / len; if (H.fwd.y < minY && minY > -1) { const m = Math.max(minY, -.95), h = Math.hypot(H.fwd.x, H.fwd.z); if (h < .15) H.fwd.addScaledVector(gx.set(0, 0, -1).applyQuaternion(headQW).setY(0).normalize(), .3); const k = Math.sqrt(1 - Math.min(m * m, .99)) / Math.hypot(H.fwd.x, H.fwd.z); H.fwd.set(H.fwd.x * k, m, H.fwd.z * k).normalize(); }
 }
 function simulate(dt) {
   loco.step(dt, headL, handsL, toWorld);

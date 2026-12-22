@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4;
 const TYPES = { Float32Array, Int8Array, Uint8Array, Uint16Array };
-const PER = 12; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 joints, elbow helper
-export const PALM = .055; // wrist -> palm centre
+const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 joints, elbow helper, twist at the wrist, wrist helper
+export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=3`).then(r => r.json()), fetch(`assets/${name}.bin?v=3`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=4`).then(r => r.json()), fetch(`assets/${name}.bin?v=4`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -32,7 +32,7 @@ const headMask = `
   float shade = 1. - .12*ring*step(r.z,-.03);`;
 const bodyMask = `
   vec3 r = vRest;
-  vec2 bq = abs(vec2(r.x, r.y+.405))/vec2(.104,.150);
+  vec2 bq = abs(vec2(r.x, r.y+.405))/vec2(.089,.150);
   float skin = (pow(pow(bq.x,2.6)+pow(bq.y,2.6),1./2.6)-1.)*.08;
   skin = max(skin, r.z-.05);
   skin = min(skin, -vPalm);
@@ -104,10 +104,10 @@ export async function createAvatar(U, reflStencil) {
       const to = i < 2 ? n : n.clone().multiplyScalar(.75).addScaledVector(u, -.75);
       return { a, b, tip: c.sub(b), axis: dir.clone().cross(to).normalize() };
     }),
-    rest: null, curl: [.2, .2, .2],
+    tw: 0, curl: [.2, .2, .2],
   }));
   const pivots = [NECK, BELLY];
-  for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E); }
+  for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E, a.W, a.W); }
   const bones = pivots.map(() => new THREE.Bone());
   const skeleton = new THREE.Skeleton(bones, pivots.map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
 
@@ -181,9 +181,12 @@ export async function createAvatar(U, reflStencil) {
         const Df = new Q().setFromUnitVectors(t2.copy(a.d).applyQuaternion(Du), df).multiply(Du);
         // spread the wrist's roll down the forearm
         q1.copy(Df).invert().multiply(Dh); const tw = 2 * Math.atan2(q1.x * a.d.x + q1.y * a.d.y + q1.z * a.d.z, q1.w);
-        const twist = Math.atan2(Math.sin(tw), Math.cos(tw));
+        // stay on the same side while the wrist rolls past half a turn, so the forearm never flips
+        let twist = tw + Math.round((a.tw - tw) / (2 * Math.PI)) * 2 * Math.PI; if (Math.abs(twist) > 3.6) twist -= Math.sign(twist) * 2 * Math.PI;
+        a.tw = twist;
         setBone(b, S, Du, a.d, st); setBone(b + 1, E, Df, a.d, st); setBone(b + 11, E, q2.copy(Du).slerp(Df, .5), a.d, st);
         for (const i of [1, 2]) setBone(b + 1 + i, t3.copy(E).lerp(W, i / 3), q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, twist * i / 3)), a.d, st);
+        q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, twist)); setBone(b + 12, W, q2, a.d, st); setBone(b + 13, W, q2.slerp(Dh, .5));
         setBone(b + 4, W, Dh);
         a.dig.forEach((g, i) => {
           a.curl[i] += (H.curl[i] - a.curl[i]) * (1 - Math.exp(-22 * dt));
@@ -197,8 +200,8 @@ export async function createAvatar(U, reflStencil) {
         shadow[3 + ai * 3].set(E.x, E.y, E.z, .075); shadow[4 + ai * 3].set((E.x + W.x) / 2, (E.y + W.y) / 2, (E.z + W.z) / 2, .075);
         shadow[5 + ai * 3].set(H.palm.x, H.palm.y, H.palm.z, .085); si[ai].copy(S);
       });
-      shadow[0].set(headPos.x, headPos.y, headPos.z, .15); at(new V3(0, -.27, .07), t1); shadow[1].set(t1.x, t1.y, t1.z, .18);
-      at(new V3(0, -.47, .07), t1); shadow[2].set(t1.x, t1.y, t1.z, .185);
+      shadow[0].set(headPos.x, headPos.y, headPos.z, .15); at(new V3(0, -.27, .07), t1); shadow[1].set(t1.x, t1.y, t1.z, .175);
+      at(new V3(0, -.47, .07), t1); shadow[2].set(t1.x, t1.y, t1.z, .165);
 
       // little glances
       gz -= dt; if (gz < 0) { gz = .7 + Math.random() * 2; gazeT.set((Math.random() - .5) * .3, (Math.random() - .5) * .16); }

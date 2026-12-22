@@ -38,7 +38,9 @@ const S = V(.142, -.215, .072), L1 = .31, L2 = .31;
 const E = add(S, mul(ARM, L1)), W = add(E, mul(ARM, L2));
 const F = ARM, U = V(0, 0, -1), N = V(-.73 / Math.hypot(.68, .73), -.68 / Math.hypot(.68, .73), 0); // fingers, thumb side, palm normal
 const H = (f, u, n) => add(W, add(mul(F, f), add(mul(U, u), mul(N, n))));
+const HAND = .82; // overall hand size; PALM in src/avatar.js follows it
 const finger = (f, u, n, df, du, dn, l1, l2, r0, r1, r2) => {
+  [f, u, n, l1, l2, r0, r1, r2] = [f, u, n, l1, l2, r0, r1, r2].map(v => v * HAND);
   const a = H(f, u, n), d = norm([df, du, dn]);
   const d2 = norm([df, du * .8, dn + .08]);
   const toW = v => add(mul(F, v[0]), add(mul(U, v[1]), mul(N, v[2])));
@@ -59,27 +61,28 @@ function armField(x, y, z) {
   const far = cone(x, y, z, S, TIP, 0, 0); if (far > .22) return far - .13;
   // plump, even arms: one long soft taper, no muscles
   let d = sph(x, y, z, S, .080);
-  d = smin(d, cone(x, y, z, S, E, .078, .062), .05);
-  d = smin(d, cone(x, y, z, E, W, .062, .047), .05);
+  d = smin(d, cone(x, y, z, S, E, .078, .054), .04);
+  d = Math.min(d, cone(x, y, z, E, W, .054, .039)); // same radius at the joint, so no blend: blending swells the elbow
   // hand
-  const q = sub([x, y, z], W), f = dot(q, F), u = dot(q, U), n = dot(q, N);
+  const q = sub([x, y, z], W); let f = dot(q, F), u = dot(q, U), n = dot(q, N);
   if (f > -.05) {
+    f /= HAND; u /= HAND; n /= HAND;
     const rf = Math.abs(f - .052) - .024, ru = Math.abs(u) - (.028 + .05 * clamp(f - .02, 0, .07)), rn = Math.abs(n) - .003;
     const palm = Math.hypot(Math.max(rf, 0), Math.max(ru, 0), Math.max(rn, 0)) + Math.min(Math.max(rf, ru, rn), 0) - .0205;
-    d = smin(d, palm, .05);
+    d = smin(d, palm * HAND, .035);
     let fd = 9;
     for (let i = 0; i < FINGERS.length; i++) { const g = FINGERS[i];
       const q1 = smin(cone(x, y, z, g.a, g.b, g.r0, g.r1), cone(x, y, z, g.b, g.c, g.r1, g.r2), .003);
       fd = smin(fd, q1, i < THUMB ? .004 : .012);
     }
-    d = smin(d, fd, .014);
+    d = smin(d, fd, .012);
   }
   return d;
 }
 function torsoField(x, y, z) {
-  let d = ell(x, y, z, [0, -.275, .078], [.142, .135, .112]);           // chest
-  d = smin(d, ell(x, y, z, [0, -.420, .044], [.172, .168, .168]), .09);  // big round tummy
-  d = smin(d, ell(x, y, z, [0, -.505, .056], [.146, .100, .138]), .08);  // rounded base, no legs
+  let d = ell(x, y, z, [0, -.275, .078], [.136, .130, .106]);           // chest
+  d = smin(d, ell(x, y, z, [0, -.420, .058], [.142, .168, .130]), .07);  // soft round tummy
+  d = smin(d, ell(x, y, z, [0, -.510, .064], [.126, .094, .114]), .06);  // rounded base, no legs
   d = smin(d, cone(x, y, z, [0, -.125, .075], [.125, -.205, .078], .068, .070), .07); // soft shoulders
   d = smin(d, cone(x, y, z, [0, -.10, .066], [0, -.2, .075], .070, .085), .05);  // neck
   return d;
@@ -156,8 +159,8 @@ function ao(p, n) {           // cone-ish occlusion from the field itself
 }
 
 /* ---------- weights ---------- */
-// bones: 0 chest, 1 belly, then per side (R,L): upper fore tw1 tw2 hand  a1 a2 b1 b2 t1 t2 elbow
-const PER = 12; // the last is a half-angle elbow helper that keeps volume when the arm folds
+// bones: 0 chest, 1 belly, then per side (R,L): upper fore tw1 tw2 hand  a1 a2 b1 b2 t1 t2 elbow tw3 wrist
+const PER = 14; // elbow and wrist are half-angle helpers that keep volume when the joint folds
 function weights(p) {
   const w = {}, put = (b, v) => { if (v > .001) w[b] = (w[b] || 0) + v; };
   const x = Math.abs(p[0]), q = [x, p[1], p[2]], base = p[0] >= 0 ? 2 : 2 + PER;
@@ -171,7 +174,7 @@ function weights(p) {
     const el = sstep(L1 - .085, L1 + .085, t);
     put(base, arm * Math.max(0, 1 - 2 * el)); put(base + 11, arm * (1 - Math.abs(2 * el - 1)));
     const fo = Math.max(0, 2 * el - 1);
-    const s = clamp((t - L1 - .06) / (L2 - .07), 0, 1) * 3, i = Math.min(2, Math.floor(s)), f = s - i;
+    const s = clamp((t - L1 - .05) / (L2 - .07), 0, 1) * 3, i = Math.min(2, Math.floor(s)), f = s - i;
     // fingers
     const h = sub(q, W), hf = dot(h, F); let fw = 0;
     if (hf > .02) {
@@ -182,7 +185,9 @@ function weights(p) {
       const tip = sstep(-.009, .009, dot(sub(q, g.b), d2));
       put(base + 5 + bi * 2, arm * fw * (1 - tip)); put(base + 6 + bi * 2, arm * fw * tip);
     }
-    put(base + 1 + i, arm * fo * (1 - f) * (1 - fw)); put(base + 2 + i, arm * fo * f * (1 - fw));
+    // the forearm only twists; all of the bend happens in a short band right at the wrist
+    const hw = sstep(-.034, .030, t - L1 - L2), rest = arm * fo * (1 - fw), fa = rest * Math.max(0, 1 - 2 * hw), next = i === 2 ? 12 : 2 + i;
+    put(base + 1 + i, fa * (1 - f)); put(base + next, fa * f); put(base + 13, rest * (1 - Math.abs(2 * hw - 1))); put(base + 4, rest * Math.max(0, 2 * hw - 1));
   }
   const a = Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 4), s = a.reduce((s, e) => s + e[1], 0);
   while (a.length < 4) a.push([0, 0]);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // A desk computer with keys you poke with your index finger. Local space: faces +Z, floor at y = 0.
-const V3 = THREE.Vector3, CELL = 128, PITCH = .062, KEY_H = .022, TIP_R = .021, FIRE = .007;
+const V3 = THREE.Vector3, CELL = 128, PITCH = .062, KEY_H = .022, TIP_R = .018, FIRE = .007;
 
 export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatrix, ex, rr, palette }) {
   const group = new THREE.Group(); group.position.set(x, 0, z); group.rotation.y = yaw; scene.add(group);
