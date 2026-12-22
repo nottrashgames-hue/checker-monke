@@ -24,13 +24,10 @@ export function createInjuries({ avatar, flesh }) {
     hide, me, coat: () => hide.coat(), start(d, s, w) { dolls = d; spill = s; wet = w; },
     clean() { me.wash(); },
     clear(s) { s.coat.wash(); s.cuts = 0; s.u.uCutA.value.forEach(v => v.w = 0); s.u.uSock.value.set(0, 0); },
-    // a blow: a bruise that darkens with every knock, a graze, and when it is hard enough the skin splits
+    // a blow leaves a bruise that darkens with every knock. It never cuts
     hurt(p, at, power) {
       const s = slot(p.doll); if (!s) return; const c = hide.closest(toRest(p, at), .11); if (!c) return; const side = t.set(R1(), R1(), R1()).cross(c.n).normalize().clone();
       s.coat.paint(c.p, .042 + .040 * power, BRUISE, .24 + .55 * power, c.n); s.coat.paint(side.clone().multiplyScalar(.022 + R() * .02).add(c.p), .026 + .03 * power, BRUISE, .15 + .45 * power, c.n);
-      if (power > .28) s.coat.paint(side.clone().multiplyScalar(-.012).add(c.p), .022 + .030 * power, GRAZE, .20 + .45 * power, c.n);
-      if (power < .34 || R() > .30 + power * .7) return; const len = .020 + R() * .026 * Math.min(1, power + .3); cut(s, c.p, side, len, .0026 + R() * .0018 + power * .0014); s.coat.paint(c.p, .024, BLOOD, .45, c.n);
-      leak(s, p, c.p, c.n, 3 + power * 5, 5); if (R() < .5) leak(s, p, side.clone().multiplyScalar(len * .6).add(c.p), c.n, 2 + power * 3, 0); spray(p, c.p, c.n, 6 + Math.round(power * 22), .7 + power); wet('plop', p.pos, .6 + power * .4);
     },
     // the skin where a snapped bone comes through. returns where, in the part's own space
     hole(br) {
@@ -38,12 +35,14 @@ export function createInjuries({ avatar, flesh }) {
       cut(s, c.p, along, .034, .0150); cut(s, n.clone().cross(along).multiplyScalar(.008).add(c.p), n.clone().cross(along).addScaledVector(along, .4).normalize(), .024, .0050); s.coat.paint(c.p, .060, BRUISE, .95); s.coat.paint(c.p, .046, BLOOD, .75); s.coat.paint(DOLL.parts[p.no].c, .085, BRUISE, .45); for (let i = 0; i < 4; i++) leak(s, p, along.clone().multiplyScalar(R1() * .02).add(c.p), c.n, 8 + R() * 6, i ? 0 : 14); spray(p, c.p, c.n, 46, 1.9);
     },
     socket(e) { const s = slot(e.doll); if (!s) return; s.u.uSock.value.setComponent(e.eye, 1); const at = new V3((e.eye ? -1 : 1) * .048, -.006, -.075), c = hide.closest(at, .06); if (!c) return; s.coat.paint(new V3(at.x, .016, -.07), .050, BRUISE, .55); s.coat.paint(at, .034, BLOOD, .7); for (let i = 0; i < 4; i++) leak(s, e.a, hide.closest(t.copy(at).add(new V3(R1() * .016, -.006, 0)), .06).p, c.n, 7 + R() * 6, i ? 0 : 6); spray(e.a, at, c.n, 22, 1.2); },
+    // the jaw gives: split cheeks, blood from the mouth
+    jaw(j) { const s = slot(j.doll); if (!s) return; for (const x of [-.055, -.03, 0, .03, .055]) s.coat.paint(new V3(x, -.075, -.055), .034, BLOOD, .6); for (const x of [-1, 1]) { s.coat.paint(new V3(x * .07, -.07, -.02), .05, BRUISE, .7); const c = hide.closest(t.set(x * .03 * R(), -.088, -.07), .05); if (c) leak(s, j.a, c.p, c.n, 8 + R() * 5, 9); } spray(j.a, new V3(0, -.075, -.075), new V3(0, -.2, -1).normalize(), 30, 1.5); },
     // some of what sprays out near you is meant for you: a velocity that gets there, or null
     towards(from) { const c = body[Math.floor(R() * body.length)]; if (c.wa.distanceToSquared(from) > 2.9) return null; const T = .16 + R() * .22, to = c.wa.clone().lerp(c.wb, R()).add(t.set(R1(), R1(), R1()).multiplyScalar(.06)); return to.sub(from).divideScalar(T).add(t.set(0, 4.9 * T, 0)).clampLength(0, 8); },
     // has this drop landed on somebody?
     lands(b) {
       if (b.pos.distanceToSquared(body[1].wa) < 1) for (const c of body) if (dist(b.pos, c.wa, c.wb) < c.r) { c.inv ??= c.m.clone().invert(); const h = mine.closest(t.copy(b.pos).applyMatrix4(c.inv), .07); if (!h) continue; me.paint(h.p, .013 + b.r * (3.5 + R() * 4), BLOOD, .5 + R() * .4, h.n); if (b.r > .0035) wet('plop', b.pos, .25); return true; }
-      for (const p of list) { if (p.doll === b.doll && b.age < .22 || p.pos.distanceToSquared(b.pos) > .05) continue; const [r, h] = p.K.shapes[0].h, y = Math.max(0, h - r), o = p.K.shapes[0].p[1]; ap.copy(b.pos).sub(p.pos).applyQuaternion(q.copy(p.q).invert()); ap.y -= o; ap.y -= Math.max(-y, Math.min(y, ap.y)); if (ap.length() > r + .004) continue;
+      for (const p of list) { if (p.doll === b.doll && b.age < .22 || p.pos.distanceToSquared(b.pos) > .05) continue; const [r, h] = p.K.shapes[0].h, y = Math.max(0, h - r), [ox, o] = p.K.shapes[0].p; ap.copy(b.pos).sub(p.pos).applyQuaternion(q.copy(p.q).invert()); ap.x -= ox; ap.y -= o; ap.y -= Math.max(-y, Math.min(y, ap.y)); if (ap.length() > r + .004) continue;
         const s = slot(p.doll), c = s && hide.closest(toRest(p, b.pos), .06); if (!c) continue; s.coat.paint(c.p, .014 + b.r * (3.5 + R() * 4), BLOOD, .45 + R() * .4, c.n); return true; }
       return false;
     },

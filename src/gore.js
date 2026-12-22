@@ -1,15 +1,16 @@
 // What a ragdoll looks like where it has been pulled apart: wounds and bone, stretching flesh, a trailing spine, blood.
 import * as THREE from 'three';
-import { DOLL } from './doll.js';
+import { DOLL, JAWC, HINGE, place, jawAt } from './doll.js';
+import { createOrgans } from './organs.js';
 import { boneMaterial, wetGLSL } from './flesh.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, UP = new V3(0, 1, 0), R = Math.random, R1 = () => R() * 2 - 1;
-const NODES = 5, MAX = 300, BONES = 10, GAP = .038; // spline points per strand; strands; vertebrae and their spacing
+const NODES = 5, MAX = 460, BONES = 10, GAP = .038; // spline points per strand; strands; vertebrae and their spacing
 // per joint: the bone that shows on each side, its size, and how far it stands out
 const BONE = [[null, null], ...[0, 1].flatMap(() => [[['socket', 1.55, -.004], ['ball', 1.45, .006]], [['ball', 1.10, .002], ['shaft', 1.10, .002]], [['shaft', .85, .002], ['ball', .78, .002]]])];
 const MAXB = 620, POOLS = 240;
 
 export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, injury }) {
-  const meat = (k, m) => batch(sculpts[k], boneMaterial(flesh, U), m, false, boneMaterial(flesh, U, stencil)), B = { ball: meat('ball', 24), shaft: meat('shaft', 24), socket: meat('socket', 12), vertebra: meat('vertebra', 4 * BONES), gob: meat('gob', 90) }, n = {};
+  const meat = (k, m) => batch(sculpts[k], boneMaterial(flesh, U), m, false, boneMaterial(flesh, U, stencil)), B = { ball: meat('ball', 24), shaft: meat('shaft', 24), socket: meat('socket', 12), vertebra: meat('vertebra', 4 * BONES + 68), gob: meat('gob', 90) }, n = {}; for (const [k, m] of [['upper', 8], ['lower', 8], ['lung', 8], ['heart', 4], ['liver', 4], ['stomach', 4], ['brain', 8]]) { B[k] = meat(k, m); B[k].I.material.side = B[k].R.material.side = THREE.DoubleSide; } const organs = createOrgans(scene, { refl, stencil, flesh }), UPPER = new V3(0, -.045, -.045), TEETH = [new V3(0, -.058, -.044), new V3(0, -.0890, -.037)];
   const dropMat = extra => new THREE.ShaderMaterial({ ...extra, vertexShader: 'varying vec3 vN, vV; void main(){ vec4 e=modelViewMatrix*instanceMatrix*vec4(position,1.); vV=-e.xyz; mat3 I=mat3(instanceMatrix); vN=mat3(modelViewMatrix)*(I*(normal/vec3(dot(I[0],I[0]),dot(I[1],I[1]),dot(I[2],I[2])))); gl_Position=projectionMatrix*e; }', fragmentShader: `varying vec3 vN, vV; ${wetGLSL} void main(){ vec3 v=normalize(vV), n=normalize(vN); n=normalize(n+v*max(0.,.15-dot(n,v))); gl_FragColor=vec4(wet(vec3(.21,.003,.005), n, v, .5, 1.),1.);\n#include <colorspace_fragment>\n}` });
   const drops = batch(new THREE.SphereGeometry(1, 6, 5), dropMat(), MAXB, false, dropMat(stencil));
   // four splat shapes; the blur gives each a rounded edge that catches the light like real liquid
@@ -64,7 +65,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
     if (strands.length >= MAX - 30) strands.splice(strands.findIndex(s => !s.b), 1);
     // the far end sits where the near end's fibre meets it, seen from the other wound
     const from = out(a, ...mirror, new V3()), lb = from.clone().sub(b.p.pos).applyQuaternion(q1.copy(b.p.q).invert()).sub(b.pos).applyQuaternion(q2.copy(b.q).invert()).divideScalar(b.size); lb.y = mirror[1]; const h = Math.hypot(lb.x, lb.z); if (h > .036) { lb.x *= .036 / h; lb.z *= .036 / h; }
-    strands.push({ doll, a, b, la: mirror, lb: lb.toArray(), kind, c, flat: kind === 'skin' ? .22 : kind === 'mid' ? .7 : 1, r: { thick: .0068 + R() * .002, mid: .0034 + R() * .0026, thin: .0014 + R() * .0014, skin: .0085 }[kind] * (.45 + a.R * 9), brk: j.snap * (kind === 'thick' ? .80 + R() * .19 : kind === 'skin' ? .12 + R() * .35 : .22 + R() * .74), pts: Array.from({ length: NODES }, () => from.clone()), old: Array.from({ length: NODES }, () => from.clone()), len: .01, still: 0 });
+    strands.push({ doll, j, a, b, la: mirror, lb: lb.toArray(), kind, c, flat: kind === 'skin' ? .22 : kind === 'mid' ? .7 : 1, r: { thick: .0068 + R() * .002, mid: .0034 + R() * .0026, thin: .0014 + R() * .0014, skin: .0085 }[kind] * (.45 + a.R * 9), brk: j.snap * (kind === 'thick' ? .80 + R() * .19 : kind === 'skin' ? .12 + R() * .35 : .22 + R() * .74), pts: Array.from({ length: NODES }, () => from.clone()), old: Array.from({ length: NODES }, () => from.clone()), len: .01, still: 0 });
   }
   const snapStrand = s => { // each half springs back and hangs
     const L = s.pts[0].distanceTo(s.pts[4]), cut = .35 + R() * .3; for (const [w, l, k0, k1, f] of [[s.a, s.la, 0, 1, cut], [s.b, s.lb, 4, -1, 1 - cut]]) {
@@ -92,7 +93,9 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
   function drawSpine(s) {
     const back = new V3(0, 0, 1).applyQuaternion(s.head.p.q), y = new V3(), z = new V3(), x = new V3(); s.pts.forEach((p, i) => { y.copy(s.pts[Math.max(0, i - 1)]).sub(s.pts[Math.min(s.pts.length - 1, i + 1)]).normalize(); z.copy(back).addScaledVector(y, -back.dot(y)).normalize(); back.copy(z); x.crossVectors(y, z); const size = 1.12 - i * .014; put('vertebra', p, q1.setFromRotationMatrix(m4.makeBasis(x, y, z)), size); });
   }
-  const put = (k, pos, q, size) => { const b = B[k], i = n[k]++; if (i < b.I.instanceMatrix.count) b.I.setMatrixAt(i, m4.compose(pos, q, one.setScalar(size))); };
+  const put = (k, pos, q, size, flip = false) => { const b = B[k], i = n[k]++; if (i < b.I.instanceMatrix.count) { one.setScalar(size); if (flip) one.x = -size; b.I.setMatrixAt(i, m4.compose(pos, q, one)); } };
+  // teeth, gums, tongue and jawbone, a half at a time
+  function mouth(doll) { const loose = doll.jaw.state !== 'in'; if (!loose && !doll.twin?.[1]) return; for (const s of [1, -1]) { place(doll, TEETH[0], s, t1, q1); put('upper', t1, q1, .97, s < 0); if (loose) { jawAt(doll, t1, q1); t1.add(t2.copy(TEETH[1]).sub(HINGE).applyQuaternion(q1)); } else place(doll, TEETH[1], s, t1, q1); put('lower', t1, q1, .94, s < 0); } }
 
   function runStrand(s, dt) {
     const p = s.pts; if (s.follow) { const S = s.follow.pts, last = S.length - 1; for (let i = 0; i < NODES; i++) { const f = i / 4 * last, k = Math.min(last - 1, Math.floor(f)); p[i].copy(S[k]).lerp(S[k + 1], f - k); t2.set(s.off[0], 0, s.off[1]).applyQuaternion(s.follow.head.p.q); p[i].add(t2); } return; }
@@ -114,9 +117,14 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
   const dangle = (w, c, r, len, flat = 1, at) => { const a = R() * 6.28, d = .012 + R() * .018, la = at ?? [Math.cos(a) * d, .004, Math.sin(a) * d], p = out(w, ...la, new V3()), tip = out(w, la[0] * 1.2, la[1] + len / w.size, la[2] * 1.2, new V3()), pts = Array.from({ length: NODES }, (_, i) => p.clone().lerp(tip, i / 4)); strands.push({ doll: w.doll, j: w.j, a: w, la, b: null, kind: 'tube', c, flat, r, pts, old: pts.map(x => x.clone()), len, still: 0, energy: 1 }); };
   const vessels = w => { const k = .5 + w.R * 6; for (let i = 0; i < 2; i++) dangle(w, COL.artery(), .0042 * k, .05 + R() * .07); dangle(w, COL.vein(), .0046 * k, .06 + R() * .09); for (let i = 0; i < 2; i++) dangle(w, COL.cord(), .0024 * k, .08 + R() * .10); for (let i = 0; i < 4; i++) dangle(w, COL.meat(), (.004 + R() * .005) * k, .04 + R() * .08);
     if (!w.j.no) { dangle(w, COL.pipe(), .0125, w.side ? .10 : .045, 2, [0, .002, -.021 * (w.side ? 1 : 1)]); dangle(w, COL.meat(), .0095, w.side ? .13 : .04, 1, [.010, .002, -.010]); } };
+  // as the body opens, flesh strings itself across the gap at every height, front and back
+  const FRONT = [[-.612, .06], [-.58, -.02], [-.52, -.060], [-.42, -.070], [-.30, -.058], [-.22, -.035], [-.165, -.022], [-.14, -.024], [-.10, -.066], [0, -.070], [.08, -.050], [.125, .005], [.14, .04]], BACK = [[-.612, .07], [-.58, .13], [-.50, .175], [-.38, .188], [-.26, .180], [-.16, .163], [-.08, .147], [.02, .150], [.08, .130], [.125, .08], [.14, .05]], zAt = (L, y) => { let i = 0; while (i + 2 < L.length && L[i + 1][0] < y) i++; const [a, b] = [L[i], L[i + 1]], f = Math.min(1, Math.max(0, (y - a[0]) / (b[0] - a[0]))); return a[1] + (b[1] - a[1]) * f; };
+  function zipWounds(doll, j, from, to) {
+    j.woundTo = to; for (let y = Math.max(-.60, Math.ceil(from / .042) * .042); y < to; y += .042) { const no = y > -.135 && doll.twin[1] ? 1 : 0, c = DOLL.parts[no].c; for (const [L, o] of [[FRONT, .017], [BACK, -.017]]) { const z = zAt(L, y) + o, W = [1, -1].map(s => nick(doll, j, s > 0 ? doll.parts[no] : doll.twin[no], s > 0 ? 0 : 1, new V3(s * .003, y + R1() * .017, z).sub(c), new V3(-s, 0, 0), .021, { jet: 0, bleed: .16 })); for (const i of [0, 7, 11, 16, 21, 24]) if (i < 20 || R() < .7) strand(doll, j, W[0], W[1], i); if (o < 0 && (Math.abs(y + .27) < .022 || Math.abs(y + .15) < .022)) { W[0].main = 1; W[1].main = .8; } } }
+  }
   return {
     onWet: null, // (what, position, strength): spurts and splats, for the sound
-    gibs, strands, blood, stains, wounds, spines, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
+    organs, gibs, strands, blood, stains, wounds, spines, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
     event(what, doll, j) {
       if (what === 'skin') { for (let i = 0; i < 9; i++) spill(t1.copy(j.pa).add(t2.set(R1(), R1(), R1()).multiplyScalar(.035)), t2.set(R1() * .7, .3 + R() * .7, R1() * .7), .002 + R() * .004); return; }
       if (what === 'pop') { const a = wound(doll, j, 0), b = wound(doll, j, 1); for (let i = 0; i < 31; i++) { strand(doll, j, a, b, i); strands.at(-1).j = j; } burst(a, 45, 1.7); burst(b, 30, 1.4); fling(a, 3);
@@ -125,16 +133,23 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
         const o = j.out, tilt = o.clone().multiplyScalar(.86).add(t2.set(0, .52, 0)).normalize(), w = nick(doll, j, j.a, 0, o.clone().multiplyScalar(.043).add(t2.set(0, .010, 0)), o, .028, { bone: ['shaft', 1.38], bq: new Q().setFromUnitVectors(UP, tilt), bpos: o.clone().multiplyScalar(.030) }); injury.hole(j); burst(w, 60, 2.2); fling(w, 4);
         for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28; dangle(w, i % 3 ? COL.meat() : i ? COL.sinew() : COL.fat(), .0022 + R() * .0022, .016 + R() * .030, 1, [Math.cos(a) * .022, 0, Math.sin(a) * .026]); } return; }
       if (what === 'eyepop') { // out it comes, trailing its nerve
-        injury.socket(j); const s = nick(doll, j, j.a, 0, j.at[0].clone().add(t2.set(0, 0, .012)), new V3(0, 0, -1), .019, { bone: ['gob', .95], bpos: j.at[0].clone().add(t1.set(0, 0, .020)), jet: .45 }), e = nick(doll, j, j.b, 1, new V3(0, 0, .030), new V3(0, 0, 1), .015, { jet: 0, bleed: .4 }); for (const i of [0, 1, 6, 7, 8, 9, 10, 16, 17, 18, 19, 20]) { strand(doll, j, s, e, i); strands.at(-1).j = j; }
+        injury.socket(j); const s = nick(doll, j, j.a, 0, j.at[0].clone().add(t2.set(0, 0, .012)), new V3(0, 0, -1), .019, { jet: .45 }), e = nick(doll, j, j.b, 1, new V3(0, 0, .030), new V3(0, 0, 1), .015, { jet: 0, bleed: .4 }); for (const i of [0, 1, 6, 7, 8, 9, 10, 16, 17, 18, 19, 20]) { strand(doll, j, s, e, i); strands.at(-1).j = j; }
         const p = out(s, 0, 0, 0, new V3()); strands.push({ doll, j, a: e, b: s, la: [0, 0, 0], lb: [0, 0, 0], kind: 'cord', nerve: true, c: COL.cord(), flat: 1, r: .0050, brk: 9, pts: Array.from({ length: NODES }, () => p.clone()), old: Array.from({ length: NODES }, () => p.clone()), len: .02, still: 0 }); burst(s, 26, 1.5); return; }
       if (what === 'eyesnap') { const s = strands.find(s => s.nerve && s.j === j), [k, e] = wounds.filter(w => w.j === j); if (s) { Object.assign(s, { b: null, nerve: false, kind: 'cord', len: .085, energy: 1 }); s.old = s.pts.map(p => p.clone()); } dangle(e, COL.artery(), .0024, .05); dangle(e, COL.meat(), .0034, .035); for (let i = 0; i < 4; i++) dangle(k, i % 2 ? COL.meat() : COL.cord(), .0020 + R() * .0012, .025 + R() * .035); burst(k, 34, 1.7); return; }
       if (what === 'eyestretch') { burst(wounds.find(w => w.j === j), 4, .7); return; }
+      if (what === 'jawbreak') { injury.jaw(j); const w = nick(doll, j, j.a, 0, new V3(0, -.070, -.075).sub(DOLL.parts[1].c), new V3(0, -.5, -1).normalize(), .026, { jet: .25, bleed: .7 }); burst(w, 30, 1.6); fling(w, 2); for (let i = 0; i < 6; i++) { w.pos.x = (i - 2.5) * .016; if (i % 2) dangle(w, COL.meat(), .0022, .02 + R() * .02); } w.pos.x = 0; return; }
+      if (what === 'jawstretch') { const w = wounds.find(w => w.j === j); if (w) burst(w, 7, .8); return; }
+      if (what === 'jawpop') { const c = DOLL.parts[1].c; for (const s of [1, -1]) { const a = nick(doll, j, j.a, 0, new V3(s * .050, -.066, .000).sub(c), new V3(0, -1, 0), .030, { jet: s > 0 ? .5 : 0 }), b = nick(doll, j, j.b, 1, new V3(s * .050, -.072, -.004).sub(JAWC), new V3(0, 1, 0), .026, { jet: 0, bleed: .5 }); for (const i of [0, 1, 2, 5, 6, 7, 8, 9, 16, 17, 18, 19, 27]) strand(doll, j, a, b, i); burst(a, 24, 1.6); } fling(wounds.at(-1), 2); return; }
+      if (what === 'jawsnap') { for (const w of wounds.filter(w => w.j === j)) { burst(w, 22, 1.7); if (w.p === j.a) { dangle(w, COL.meat(), .0042, .05 + R() * .04); dangle(w, COL.artery(), .0026, .06 + R() * .04); dangle(w, COL.sinew(), .0026, .04); } else dangle(w, COL.meat(), .0036, .035); } return; }
+      if (what === 'open') { organs.open(doll); zipWounds(doll, j, -.70, j.front); burst(wounds.at(-1), 40, 1.6); burst(wounds.at(-2), 40, 1.6); return; }
+      if (what === 'zip') { const from = j.woundTo; if (j.front - from > .035) zipWounds(doll, j, from, j.front); const w = wounds.filter(w => w.j === j).slice(-4); w.forEach(x => burst(x, 5, 1.3)); if (R() < .5 && w[0]) fling(w[0], 1); const g = organs.drip(doll); if (g) for (let i = 0; i < 5; i++) spill(g, t2.set(R1() * .3, 0, R1() * .3), .002 + R() * .003, doll); return; }
+      if (what === 'halved') { for (const w of wounds.filter(w => w.j === j)) { w.bleed = .55; burst(w, 9, 2.1); if (R() < .4) fling(w, 1); } for (const w of wounds.filter(w => w.j === j && w.main)) { w.age = 0; w.jet = w.main; dangle(w, COL.artery(), .0042, .06 + R() * .05); dangle(w, COL.vein(), .0040, .05 + R() * .05); } return; }
       const pair = wounds.filter(w => w.j === j); if (what === 'stretch') { pair.forEach(w => burst(w, 9, .9)); if (R() < .35) fling(pair[0], 1); return; }
       if (what === 'snap') { pair.forEach(w => { burst(w, 70, 2.6); fling(w, w.side ? 4 : 7); w.bleed = 1; w.age = 0; vessels(w); }); const s = spines.find(s => s.j === j); if (s) for (let i = 0; i < 7; i++) { const p = s.pts.at(-1); strands.push({ doll, a: pair[1], la: [0, 0, 0], tip: s, b: null, kind: i ? 'mid' : 'cord', c: i < 2 ? COL.cord() : COL.meat(), flat: 1, r: i ? .0022 + R() * .002 : .0046, pts: Array.from({ length: NODES }, () => p.clone()), old: Array.from({ length: NODES }, () => p.clone().add(t2.set(R1(), 0, R1()).multiplyScalar(.004))), len: .05 + R() * .10, still: 0, energy: 1 }); } }
     },
     update(raw, physics) {
       const dt = Math.min(raw, .025), gone = d => d.gone; for (const L of [strands, wounds, spines, gibs]) for (let i = L.length - 1; i >= 0; i--) if (gone(L[i].doll)) L.splice(i, 1);
-      for (const k in B) n[k] = 0; for (const s of spines) { runSpine(s, dt); drawSpine(s); }
+      for (const k in B) n[k] = 0; for (const p of physics.props) if (p.doll?.parts[0] === p) mouth(p.doll); organs.update(dt, put); for (const s of spines) { runSpine(s, dt); drawSpine(s); }
       for (const w of wounds) {
         if (w.bone) put(w.bone[0], t1.copy(w.bpos).applyQuaternion(w.p.q).add(w.p.pos), q1.copy(w.p.q).multiply(w.bq), w.bone[1]); const wet = w.j.state === 'string' ? 1 : w.bleed = Math.max(0, w.bleed - dt / 26); w.age += dt;
         // the heart's last beats: jets that weaken and slow down

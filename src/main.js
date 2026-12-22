@@ -46,7 +46,7 @@ world.computer.onKey = ([what, n], side) => {
   if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'ball', 'shaft', 'socket', 'vertebra', 'gob']), loadFlesh()]);
+const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'ball', 'shaft', 'socket', 'vertebra', 'gob', 'upper', 'lower', 'lung', 'heart', 'liver', 'stomach', 'brain']), loadFlesh()]);
 const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
@@ -67,7 +67,7 @@ const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14), ear = new V3(), sid
 physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos), side(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
 physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel', side(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
 // pulling ragdolls apart: wet noises, a rumble that grows as you strain, and it gets on your hands
-physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what, loud(j.pa), side(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, what === 'stretch' ? .5 : 1, what === 'stretch' ? 30 : 110); U.uBlood.value.setComponent(i, 1); } };
+physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what === 'zip' && j.front > -.42 && j.front < -.18 || what === 'zip' && j.front > -.03 ? 'zipbone' : what, loud(j.pa), side(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { const small = /stretch|zip/.test(what); buzz(i, small ? .6 : 1, small ? 35 : 110); U.uBlood.value.setComponent(i, 1); } };
 physics.onHurt = (p, at, power) => { items.injury.hurt(p, at, power); sfx.hurt(power * loud(at), side(at)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(at) < .3) buzz(i, .3 + power * .6, 45); };
 physics.onStep = (at, v) => { if (mode !== 'menu') sfx.step((.25 + v) * loud(at), side(at)); };
 physics.onRelease = (H, i) => { hand[i].grip = false; buzz(i, .12, 15); };

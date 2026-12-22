@@ -1,5 +1,5 @@
 // Every sound is a recording: tools/sounds.py packs them into one file, cut up here by assets/sounds.json.
-const V = '?v=15', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
+const V = '?v=16', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
 let ac, master, bank, table, playing = []; const last = {}, R = Math.random;
 export function unlockAudio() {
   if (ac) { ac.resume(); return; }
@@ -21,6 +21,8 @@ export function land(power) { play('grass', .3 + power * .6, { rate: .8 }); play
 export function key(what) { what === 'channel' ? play('toggle', .45) : what === 'preset' ? play('done', .4) : play('key', .6); }
 export function thud(kind, power, pan) {
   if (power < .02) return; const v = (kind === 'doll' ? .05 : .15) + power * 1.1, o = { pan };
+  if (kind === 'eye') { play('splat', .25 + v * .7, { pan, rate: 1.35 }); play('squelch', .30 + v * .6, { pan, rate: 1.2, at: .02 }); play('plop', .25 + v * .4, { pan, rate: 1.1, at: .05 }); return; } // a wet little slap
+  if (kind === 'jaw') { play('bone', .15 + v * .5, { pan, rate: 1.25 }); play('splat', .2 + v * .7, { pan, rate: 1.1, at: .01 }); return; }
   if (kind === 'doll') { play('body', v * .8, o); if (power > .25) play('pat', v * .5, { pan, rate: .8 }); }
   else play(kind === 'barrel' ? 'barrel' : kind === 'gun' ? 'metal' : kind === 'crate' ? 'crate' : 'stick', v * (kind === 'gun' ? .7 : 1.1), o);
 }
@@ -32,6 +34,13 @@ export function gore(what, v, pan) {
   else if (what === 'spine') { if (spaced('spine', .07)) { play('spine', v * .9, { pan }); play('squelch', v * .4, { pan, rate: .8, at: .03 }); } }
   else if (what === 'snap') { play('tear', v * 1.1, { pan }); play('bone', v * .9, { pan, at: .03, rate: .85 }); play('splat', v * 1.1, { pan, at: .07 }); play('splat', v * .5, { pan, at: .38, rate: .8 }); }
   else if (what === 'break') { play('bone', v * 1.5, { pan, rate: .92 }); play('bone', v * .8, { pan, at: .035, rate: 1.2 }); play('tear', v * .7, { pan, at: .05 }); play('splat', v * .8, { pan, at: .10 }); }
+  else if (what === 'jawbreak') { play('bone', v * 1.4, { pan, rate: 1.12 }); play('bone', v * .7, { pan, at: .06, rate: 1.3 }); play('tear', v * .6, { pan, at: .04, rate: 1.1 }); }
+  else if (what === 'jawpop') { play('bone', v * 1.3, { pan }); play('rip', v, { pan, at: .03 }); play('squelch', v * .8, { pan, at: .10 }); }
+  else if (what === 'jawstretch') { if (spaced('jaw', .10)) { play('squelch', v * .6, { pan, rate: 1.1 }); if (R() < .4) play('rip', v * .45, { pan, at: .04 }); } }
+  else if (what === 'jawsnap') { play('tear', v, { pan, rate: 1.1 }); play('splat', v * .8, { pan, at: .05 }); }
+  else if (what === 'open') { play('rip', v * 1.3, { pan, rate: .85 }); play('tear', v * 1.1, { pan, at: .05, rate: .85 }); play('squelch', v * .9, { pan, at: .15, rate: .8 }); play('splat', v * .8, { pan, at: .3 }); }
+  else if (what === 'zip' || what === 'zipbone') { if (spaced('zip', .10)) { play(R() < .5 ? 'rip' : 'tear', v * .85, { pan, rate: .82 }); play('squelch', v * .7, { pan, at: .04, rate: .85 }); if (what === 'zipbone' || R() < .45) play('bone', v * (what === 'zipbone' ? 1.1 : .7), { pan, at: .02, rate: .85 }); if (R() < .4) play('splat', v * .6, { pan, at: .12 }); } }
+  else if (what === 'halved') { play('bone', v * 1.5, { pan, rate: .8 }); play('tear', v * 1.2, { pan, rate: .8, at: .02 }); play('splat', v * 1.2, { pan, at: .08, rate: .85 }); play('splat', v * .9, { pan, at: .35, rate: .8 }); play('squelch', v * .9, { pan, at: .5, rate: .75 }); }
   else if (what === 'eyepop') { play('squelch', v, { pan, rate: 1.15 }); play('plop', v * .9, { pan, at: .03 }); play('splat', v * .4, { pan, at: .10, rate: 1.2 }); }
   else if (what === 'eyestretch') { if (spaced('eye', .10)) play('squelch', v * .45, { pan, rate: 1.25 }); }
   else if (what === 'eyesnap') { play('rip', v * .9, { pan, rate: 1.2 }); play('splat', v * .6, { pan, at: .04, rate: 1.15 }); }
