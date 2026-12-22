@@ -21,6 +21,7 @@ The mirror and the computer stay in one spot, right in front of where you start.
 ## Develop
 - `python -m http.server 8123`, then open http://localhost:8123. There is no build step.
 - `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, (run `npm install` first).
+- `python3 tools/sounds.py <folder>` re-cuts the sounds from the packs listed in THIRD_PARTY.md.
 - `npm run sculpt` re-bakes the ape and the spawn gun in `assets/` from `tools/sculpt.mjs`.
 
 Credits and licences: [THIRD_PARTY.md](THIRD_PARTY.md).

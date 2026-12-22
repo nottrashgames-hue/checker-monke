@@ -113,6 +113,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
   const vessels = w => { const k = .5 + w.R * 6; for (let i = 0; i < 2; i++) dangle(w, COL.artery(), .0042 * k, .05 + R() * .07); dangle(w, COL.vein(), .0046 * k, .06 + R() * .09); for (let i = 0; i < 2; i++) dangle(w, COL.cord(), .0024 * k, .08 + R() * .10); for (let i = 0; i < 4; i++) dangle(w, COL.meat(), (.004 + R() * .005) * k, .04 + R() * .08);
     if (!w.j.no) { dangle(w, COL.pipe(), .0125, w.side ? .10 : .045, 2, [0, .002, -.021 * (w.side ? 1 : 1)]); dangle(w, COL.meat(), .0095, w.side ? .13 : .04, 1, [.010, .002, -.010]); } };
   return {
+    onWet: null, // (what, position, strength): spurts and splats, for the sound
     gibs, strands, blood, stains, wounds, spines, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; },
     event(what, doll, j) {
       if (what === 'skin') { for (let i = 0; i < 9; i++) spill(t1.copy(j.pa).add(t2.set(R1(), R1(), R1()).multiplyScalar(.035)), t2.set(R1() * .7, .3 + R() * .7, R1() * .7), .002 + R() * .004); return; }
@@ -127,7 +128,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
       for (const w of wounds) {
         if (w.bone) put(w.bone[0], t1.copy(w.bpos).applyQuaternion(w.p.q).add(w.p.pos), q1.copy(w.p.q).multiply(w.bq), w.bone[1]); const wet = w.j.state === 'string' ? 1 : w.bleed = Math.max(0, w.bleed - dt / 26); w.age += dt;
         // the heart's last beats: jets that weaken and slow down
-        const beat = Math.pow(Math.max(0, Math.sin(w.age * (8 - Math.min(4, w.age * .4)))), 2.5) * Math.max(0, 1 - w.age / 11) * (w.side ? .45 : 1) * (w.j.state === 'gone' ? 1 : .35); w.aim ??= [R1() * .35, R1() * .35]; if (beat > .05) for (let i = 0; i < 3; i++) { out(w, .017, .010, .012, t1); t2.set(w.aim[0] + R1() * .07, 1, w.aim[1] + R1() * .07).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar((.5 + 2.1 * beat) * (.92 + R() * .16)); t1.addScaledVector(t2, -dt * i / 3); spill(t1, t2.addScaledVector(w.p.vel, .7), .0018 + R() * .0026 * beat); }
+        const beat = Math.pow(Math.max(0, Math.sin(w.age * (8 - Math.min(4, w.age * .4)))), 2.5) * Math.max(0, 1 - w.age / 11) * (w.side ? .45 : 1) * (w.j.state === 'gone' ? 1 : .35); w.aim ??= [R1() * .35, R1() * .35]; if (beat < .1) w.up = false; else if (beat > .25 && !w.up && !w.side && w.j.state === 'gone') { w.up = true; this.onWet?.('spurt', w.p.pos, Math.max(.35, 1 - w.age / 13)); } if (beat > .05) for (let i = 0; i < 3; i++) { out(w, .017, .010, .012, t1); t2.set(w.aim[0] + R1() * .07, 1, w.aim[1] + R1() * .07).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar((.5 + 2.1 * beat) * (.92 + R() * .16)); t1.addScaledVector(t2, -dt * i / 3); spill(t1, t2.addScaledVector(w.p.vel, .7), .0018 + R() * .0026 * beat); }
         if (wet > 0 && R() < dt * 48 * wet) { out(w, R1() * .03, .012, R1() * .03, t1); spill(t1, t2.copy(w.p.vel).multiplyScalar(.6).add(one.set(R1() * .15, 0, R1() * .15)), .002 + R() * .0035); }
         out(w, 0, .01, 0, t1); if (wet > 0 && t1.y < .16) { if (!w.pool || Math.hypot(w.pool.x - t1.x, w.pool.z - t1.z) > w.pool.size * .8 + .03) w.pool = stain(t1.x, t1.z, .02, 1); w.pool.size = Math.min(.10 + w.R * 2.6, w.pool.size + dt * (.02 + w.R * .35) * wet); w.pool.age = 0; } // a pool spreads under a wound on the ground
       }
@@ -138,7 +139,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U }) {
       for (let i = stains.length - 1; i >= 0; i--) { const s = stains[i]; s.age += dt; if (s.age > 60) stains.splice(i, 1); } let ns = 0; for (const s of stains) { splats.I.setMatrixAt(ns, m4.compose(t1.set(s.x, .003 + ns * .000012, s.z), q1.setFromAxisAngle(UP, s.rot), one.setScalar(s.size))); splats.fade.setX(ns++, Math.min(1, (60 - s.age) / 8) * .94 + s.shape); }
       splats.I.count = splats.R.count = ns; splats.I.instanceMatrix.needsUpdate = splats.fade.needsUpdate = true;
       for (let i = gibs.length - 1; i >= 0; i--) { const b = gibs[i]; b.age += dt; if (b.age > 45) { gibs.splice(i, 1); continue; } const rest = b.size * .008; if (!b.down) { b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); q1.setFromAxisAngle(t1.copy(b.spin).normalize(), b.spin.length() * dt); b.q.premultiply(q1); if (R() < dt * 22) spill(b.pos, t2.copy(b.vel).multiplyScalar(.5), .0016 + R() * .002);
-        if (b.pos.y < rest) { b.pos.y = rest; stain(b.pos.x, b.pos.z, .015 + b.size * .035); if (b.vel.y < -1) { b.vel.y *= -.22; b.vel.x *= .45; b.vel.z *= .45; b.spin.multiplyScalar(.4); } else b.down = true; } } put('gob', b.pos, b.q, b.size * Math.min(1, (45 - b.age) / 3)); }
+        if (b.pos.y < rest) { b.pos.y = rest; stain(b.pos.x, b.pos.z, .015 + b.size * .035); if (b.vel.y < -.6) this.onWet?.('plop', b.pos, Math.min(1, -b.vel.y / 5)); if (b.vel.y < -1) { b.vel.y *= -.22; b.vel.x *= .45; b.vel.z *= .45; b.spin.multiplyScalar(.4); } else b.down = true; } } put('gob', b.pos, b.q, b.size * Math.min(1, (45 - b.age) / 3)); }
       for (const k in B) { B[k].I.count = B[k].R.count = Math.min(n[k], B[k].I.instanceMatrix.count); B[k].I.instanceMatrix.needsUpdate = true; }
     },
   };

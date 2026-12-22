@@ -59,15 +59,15 @@ const turn = a => { const h = toWorld(headL); rigYaw += a; rigQ.setFromAxisAngle
 const h2 = () => toWorld(headL);
 const buzz = (i, a, ms) => { try { hand[i].source?.gamepad?.hapticActuators?.[0]?.pulse(a, ms); } catch {} };
 loco.onTap = (i, p, what) => { if (mode === 'menu') return; sfx.tap(i, p, what); buzz(i, .2 + p * .5, 28 + p * 30); };
-loco.onLand = v => { if (mode !== 'menu') sfx.tap(2, Math.min(1, v / 8), 'ground'); };
+loco.onLand = v => { if (mode !== 'menu') sfx.land(Math.min(1, v / 8)); };
 
 /* ---------- hands and props ---------- */
 loco.held = physics.holds; loco.onPress = (i, p, at, gap, dt) => physics.press(p, at, gap, dt); loco.onHit = (i, p, at, v) => physics.hit(p, at, v);
-const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14);
-physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
-physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel'); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
+const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14), ear = new V3(), side = p => { ear.setFromMatrixColumn((renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).matrixWorld, 0); const d = p.distanceTo(headW); return (p.x - headW.x) * ear.x / (d + .3) + (p.y - headW.y) * ear.y / (d + .3) + (p.z - headW.z) * ear.z / (d + .3); };
+physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos), side(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
+physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel', side(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
 // pulling ragdolls apart: wet noises, a rumble that grows as you strain, and it gets on your hands
-physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what, loud(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, what === 'stretch' ? .5 : 1, what === 'stretch' ? 30 : 110); U.uBlood.value.setComponent(i, 1); } };
+physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what, loud(j.pa), side(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, what === 'stretch' ? .5 : 1, what === 'stretch' ? 30 : 110); U.uBlood.value.setComponent(i, 1); } };
 physics.onRelease = (H, i) => { hand[i].grip = false; buzz(i, .12, 15); };
 const basis = new THREE.Matrix4(), bx = new V3(), by = new V3(), bz = new V3();
 const handQuat = (fwd, up, out) => { bz.copy(fwd).normalize().negate(); by.copy(up).addScaledVector(bz, -up.dot(bz)).normalize(); bx.crossVectors(by, bz); return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz)); };
@@ -76,8 +76,8 @@ function grab(i, opt) {
   const H = hand[i], got = physics.grab(i, H.palm, handQuat(H.fwd, H.up, H.q), opt); if (!got) return null;
   H.palm.copy(got.anchor); sfx.grab(); buzz(i, .45, 35); if (got.prop === items.gun) items.open = true; return got;
 }
-function fire(i) { const what = items.fire(headW); if (what === 'clear') sfx.crack(.4); else sfx.zap(); buzz(i, .7, 45); }
-items.onSelect = () => sfx.key('digit');
+function fire(i) { const what = items.fire(headW); if (what === 'clear') sfx.clear(); else sfx.zap(); buzz(i, .7, 45); }
+items.onSelect = () => sfx.key('digit'); items.gore.onWet = (what, pos, v) => { if (mode !== 'menu') sfx.wet(what, v * loud(pos), side(pos)); };
 
 /* ---------- VR ---------- */
 const tmpQ = new THREE.Quaternion(), aim = new V3(), gx = new V3();
