@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4;
 const TYPES = { Float32Array, Int8Array, Uint8Array, Uint16Array };
-const PER = 14; // bones per arm: upper, fore, twist x2, hand, 4 digits x 2 joints, elbow helper
+const PER = 12; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 joints, elbow helper
 export const PALM = .055; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json`).then(r => r.json()), fetch(`assets/${name}.bin`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=2`).then(r => r.json()), fetch(`assets/${name}.bin?v=2`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -101,10 +101,10 @@ export async function createAvatar(U, reflStencil) {
       const a = mir(f.a, s), b = mir(f.b, s), c = mir(f.c, s), n = mir(rig.palmDir, s), u = mir(rig.thumbDir, s);
       const dir = b.clone().sub(a).normalize();
       // hinge that closes the digit onto the palm; the thumb folds across it
-      const to = i < 3 ? n : n.clone().multiplyScalar(.75).addScaledVector(u, -.75);
+      const to = i < 2 ? n : n.clone().multiplyScalar(.75).addScaledVector(u, -.75);
       return { a, b, axis: dir.clone().cross(to).normalize() };
     }),
-    rest: null, curl: [.2, .2, .2, .2],
+    rest: null, curl: [.2, .2, .2],
   }));
   const pivots = [NECK, BELLY];
   for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E); }
@@ -140,7 +140,7 @@ export async function createAvatar(U, reflStencil) {
 
   return {
     real, refl, shadow, rig, arms, skeleton,
-    /* hands[side] = { palm, fwd, up, curl:[index,middle,ring,thumb] } in world space, side 0 = right */
+    /* hands[side] = { palm, fwd, up, curl:[index,outer finger,thumb] } in world space, side 0 = right */
     update(dt, headPos, headQuat, hands, vel) {
       T += dt;
       // body yaw follows the head; near-vertical gazes use the head's up vector so the torso never spins
@@ -183,16 +183,16 @@ export async function createAvatar(U, reflStencil) {
         // spread the wrist's roll down the forearm
         q1.copy(Df).invert().multiply(Dh); const tw = 2 * Math.atan2(q1.x * a.d.x + q1.y * a.d.y + q1.z * a.d.z, q1.w);
         const twist = Math.atan2(Math.sin(tw), Math.cos(tw));
-        setBone(b, S, Du, a.d, st); setBone(b + 1, E, Df, a.d, st); setBone(b + 13, E, q2.copy(Du).slerp(Df, .5), a.d, st);
+        setBone(b, S, Du, a.d, st); setBone(b + 1, E, Df, a.d, st); setBone(b + 11, E, q2.copy(Du).slerp(Df, .5), a.d, st);
         for (const i of [1, 2]) setBone(b + 1 + i, t3.copy(E).lerp(W, i / 3), q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, twist * i / 3)), a.d, st);
         setBone(b + 4, W, Dh);
         a.dig.forEach((g, i) => {
           a.curl[i] += (H.curl[i] - a.curl[i]) * (1 - Math.exp(-22 * dt));
           const cu = a.curl[i], A = g.a.clone().sub(a.W).applyQuaternion(Dh).add(W);
-          const D1 = Dh.clone().multiply(q1.setFromAxisAngle(g.axis, cu * (i < 3 ? 1.45 : .85)));
+          const D1 = Dh.clone().multiply(q1.setFromAxisAngle(g.axis, cu * (i < 2 ? 1.45 : .85)));
           const B = g.b.clone().sub(g.a).applyQuaternion(D1).add(A);
           setBone(b + 5 + i * 2, A, D1);
-          setBone(b + 6 + i * 2, B, q2.copy(D1).multiply(q1.setFromAxisAngle(g.axis, cu * (i < 3 ? 1.6 : 1.0))));
+          setBone(b + 6 + i * 2, B, q2.copy(D1).multiply(q1.setFromAxisAngle(g.axis, cu * (i < 2 ? 1.6 : 1.0))));
         });
         shadow[3 + ai * 3].set(E.x, E.y, E.z, .075); shadow[4 + ai * 3].set((E.x + W.x) / 2, (E.y + W.y) / 2, (E.z + W.z) / 2, .075);
         shadow[5 + ai * 3].set(H.palm.x, H.palm.y, H.palm.z, .085); si[ai].copy(S);

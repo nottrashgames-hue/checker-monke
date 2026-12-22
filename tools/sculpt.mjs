@@ -45,12 +45,12 @@ const finger = (f, u, n, df, du, dn, l1, l2, r0, r1, r2) => {
   const b = add(a, mul(toW(d), l1)), c = add(b, mul(toW(d2), l2));
   return { a, b, c, r0, r1, r2 };
 };
-const FINGERS = [
-  finger(.092, .031, 0, 1, .15, .06, .044, .036, .0172, .0158, .0142), // index
-  finger(.097, -.002, 0, 1, 0, .06, .048, .039, .0178, .0163, .0146),  // middle
-  finger(.089, -.034, 0, 1, -.16, .06, .041, .034, .0168, .0154, .0138), // ring
-  finger(.030, .032, .006, .66, .74, .22, .042, .034, .0190, .0168, .0145), // thumb
+const FINGERS = [ // two chunky fingers and a thumb (the thumb is always last)
+  finger(.090, .0245, 0, 1, .13, .06, .047, .040, .0225, .0212, .0190),
+  finger(.090, -.0245, 0, 1, -.13, .06, .046, .038, .0222, .0208, .0186),
+  finger(.030, .034, .006, .64, .76, .22, .042, .036, .0215, .0198, .0176),
 ];
+const THUMB = FINGERS.length - 1;
 
 /* ---------- body field ---------- */
 // constants hoisted out of the hot loop
@@ -74,11 +74,11 @@ function armField(x, y, z) {
     const palm = Math.hypot(Math.max(rf, 0), Math.max(ru, 0), Math.max(rn, 0)) + Math.min(Math.max(rf, ru, rn), 0) - .0155;
     d = smin(d, palm, .028);
     let fd = 9;
-    for (let i = 0; i < 4; i++) { const g = FINGERS[i];
+    for (let i = 0; i < FINGERS.length; i++) { const g = FINGERS[i];
       let q1 = smin(cone(x, y, z, g.a, g.b, g.r0, g.r1), cone(x, y, z, g.b, g.c, g.r1, g.r2), .006);
       q1 = smin(q1, sph(x, y, z, PADS[i], g.r2 - .0010), .008);   // fingertip pad
-      if (i < 3) q1 = smin(q1, sph(x, y, z, KNUCK[i], .0155), .008); // knuckle
-      fd = i < 3 ? smin(fd, q1, .003) : smin(fd, q1, .006);
+      if (i < THUMB) q1 = smin(q1, sph(x, y, z, KNUCK[i], .0205), .008); // knuckle
+      fd = i < THUMB ? smin(fd, q1, .003) : smin(fd, q1, .006);
     }
     d = smin(d, fd, .012);
     d = smin(d, ell(f, u, n, [.045, .026, .012], [.030, .018, .014]), .014);  // thumb heel
@@ -192,8 +192,8 @@ function ao(p, n) {           // cone-ish occlusion from the field itself
 }
 
 /* ---------- weights ---------- */
-// bones: 0 chest, 1 belly, then per side (R,L): upper fore tw1 tw2 hand  i1 i2 m1 m2 r1 r2 t1 t2
-const PER = 14; // the 14th is a half-angle elbow helper that keeps volume when the arm folds
+// bones: 0 chest, 1 belly, then per side (R,L): upper fore tw1 tw2 hand  a1 a2 b1 b2 t1 t2 elbow
+const PER = 12; // the last is a half-angle elbow helper that keeps volume when the arm folds
 function weights(p) {
   const w = {}, put = (b, v) => { if (v > .001) w[b] = (w[b] || 0) + v; };
   const x = Math.abs(p[0]), q = [x, p[1], p[2]], base = p[0] >= 0 ? 2 : 2 + PER;
@@ -205,7 +205,7 @@ function weights(p) {
   put(0, tor * (1 - bl)); put(1, tor * bl);
   if (arm > 0) {
     const el = sstep(L1 - .085, L1 + .085, t);
-    put(base, arm * Math.max(0, 1 - 2 * el)); put(base + 13, arm * (1 - Math.abs(2 * el - 1)));
+    put(base, arm * Math.max(0, 1 - 2 * el)); put(base + 11, arm * (1 - Math.abs(2 * el - 1)));
     const fo = Math.max(0, 2 * el - 1);
     const s = clamp((t - L1 - .06) / (L2 - .07), 0, 1) * 3, i = Math.min(2, Math.floor(s)), f = s - i;
     // fingers

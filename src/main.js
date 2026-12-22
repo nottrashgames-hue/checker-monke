@@ -35,7 +35,7 @@ avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avat
 /* ---------- shared player state (rig-local) ---------- */
 let rigYaw = 0, mode = 'menu', third = true, snapReady = true;
 const headL = new V3(0, 1.6, 0), headQL = new THREE.Quaternion(), handsL = [new V3(.27, 1.03, -.25), new V3(-.27, 1.03, -.25)];
-const hand = [0, 1].map(() => ({ palm: new V3(), fwd: new V3(0, 0, -1), up: new V3(0, 1, 0), curl: [.2, .25, .3, .2], fwdL: new V3(0, 0, -1), upL: new V3(0, 1, 0), want: [.2, .25, .3, .2], source: null, prev: [] }));
+const hand = [0, 1].map(() => ({ palm: new V3(), fwd: new V3(0, 0, -1), up: new V3(0, 1, 0), curl: [.2, .25, .2], fwdL: new V3(0, 0, -1), upL: new V3(0, 1, 0), want: [.2, .25, .2], source: null, prev: [] }));
 const rigQ = new THREE.Quaternion(), toWorld = p => p.clone().applyQuaternion(rigQ).add(loco.pos);
 const turn = a => { const h = toWorld(headL); rigYaw += a; rigQ.setFromAxisAngle(Y, rigYaw); loco.pos.add(h.sub(toWorld(headL))); hand.forEach((_, i) => { loco.hands[i].last.sub(h2()).applyAxisAngle(Y, a).add(h2()); loco.hands[i].touching = false; }); loco.turned(a); loco.rebase(headL, handsL, toWorld); };
 const h2 = () => toWorld(headL);
@@ -63,8 +63,8 @@ function readXR(frame) {
       knuckle.normalize(); handsL[i].copy(g.transform.position).addScaledVector(knuckle, .045); xrSeen[i] = true;
     }
     const gp = src.gamepad; if (!gp) continue; const B = gp.buttons, tr = B[0]?.value || 0, sq = B[1]?.value || 0;
-    H.want[0] = .10 + tr * .85; H.want[1] = .12 + sq * .83; H.want[2] = .16 + sq * .80;
-    H.want[3] = [3, 4, 5, 6].some(k => B[k]?.touched || B[k]?.pressed) ? .75 : .05 + sq * .2;
+    H.want[0] = .10 + tr * .85; H.want[1] = .13 + sq * .82;
+    H.want[2] = [3, 4, 5, 6].some(k => B[k]?.touched || B[k]?.pressed) ? .75 : .05 + sq * .2;
     const edge = k => { const d = !!B[k]?.pressed, was = H.prev[k]; H.prev[k] = d; return d && !was; };
     if (edge(4)) { setColour(colour + 1); sfx.pop(); buzz(i, .3, 25); }
     if (edge(5)) { bringMirror(); sfx.pop(); buzz(i, .3, 25); }
@@ -104,10 +104,10 @@ function readDesktop(dt, demo) {
     const o = new V3(s * .27 + mx * (a + .1), y, mz ? -mz * a : -.18), idle = new V3(s * .29, -.560, -.20), H = hand[i];
     if (demo) { // menu pose: one hand waves
       idle.set(s * .33, -.555, -.12); const w = Math.sin(U.uTime.value * 7); if (!i) idle.set(.42 + w * .035, -.02, -.20);
-      H.fwdL.set(i ? -.1 : .12 + w * .28, i ? -.25 : 1, i ? -1 : -.12).normalize(); H.upL.set(i ? 1 : -1, i ? .5 : .1, i ? -.4 : .1); H.want = i ? [.1, .1, .1, .1] : [.03, .02, .03, .02];
+      H.fwdL.set(i ? -.1 : .12 + w * .28, i ? -.25 : 1, i ? -1 : -.12).normalize(); H.upL.set(i ? 1 : -1, i ? .5 : .1, i ? -.4 : .1); H.want = i ? [.1, .1, .1] : [.03, .02, .02];
     } else {
       o.lerp(idle, 1 - walkT); if (slam > 0) { const q = 1 - slam / .34; o.set(s * .24, q < .45 ? -.36 : -.36 - .55 * Math.min(1, (q - .45) / .4), -.16); }
-      H.fwdL.set(-s * .12, -.35, -1).normalize().applyQuaternion(yq); H.upL.set(-s, .35, 0).applyQuaternion(yq); const c = .06 + .3 * walkT * (t < st ? 0 : 1); H.want = [c, c, c, .1];
+      H.fwdL.set(-s * .12, -.35, -1).normalize().applyQuaternion(yq); H.upL.set(-s, .35, 0).applyQuaternion(yq); const c = .06 + .3 * walkT * (t < st ? 0 : 1); H.want = [c, c, .1];
     }
     handsL[i].copy(demo ? idle : o).applyQuaternion(yq).add(headL);
   }

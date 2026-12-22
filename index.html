@@ -3,7 +3,7 @@
 <title>Checker Monke</title><meta name="description" content="A WebXR ape game: no legs, no joystick, just your arms and a checkered field.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'><path fill='%2394dc6a' d='M0 0h4v4H0z'/><path fill='%23379a35' d='M0 0h2v2H0zM2 2h2v2H2z'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800&display=swap">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","./src/avatar.js":"./src/avatar.js?v=2"}}</script>
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#9fd6ee;color:#17330f;font:700 17px/1.5 Nunito,"Trebuchet MS",sans-serif}
 #stage{position:fixed;inset:0}canvas{display:block;touch-action:none}
@@ -26,5 +26,5 @@ body[data-mode=desktop] #ui,body[data-mode=vr] #ui{opacity:0;pointer-events:none
 <div class="row"><button id="vr" disabled>Loading</button><button id="desk">Try on desktop</button></div>
 <div id="note" role="status"></div><div class="row" id="furs" role="group" aria-label="Fur colour"></div></main>
 <div id="hud"><span>WASD move</span><span>Shift run</span><span>Space jump</span><span>V view</span><span>M mirror</span><span>C colour</span><button id="menu">Menu</button></div>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/main.js?v=2"></script>
 </body></html>
