@@ -2,7 +2,7 @@
 import RAPIER from 'rapier';
 import { Vector3 as V3, Quaternion as Q } from 'three';
 import { DOLL, DOLL_AT, HINGE } from './doll.js';
-import { createBrain, stance, live, knock } from './npc.js';
+import { createBrain, stance, live, knock, adopt } from './npc.js';
 export { DOLL };
 
 const G = 9.8, MAX_PROPS = 24, MAX_DEBRIS = 90, REACH = .10, BREAK_GRIP = .75;
@@ -33,7 +33,7 @@ class Physics {
   constructor(statics) {
     this.world = new RAPIER.World({ x: 0, y: -G, z: 0 }); this.world.integrationParameters.numSolverIterations = 4;
     this.props = []; this.debris = []; this.holds = [null, null]; this.id = 0; this.time = 0;
-    this.onBreak = this.onImpact = this.onRelease = this.onHurt = this.onStep = null; this.fixed = new Set();
+    this.onBreak = this.onImpact = this.onRelease = this.onHurt = this.onStep = null; this.onSpawn = this.onGone = this.onWound = this.onBruise = this.onClaim = this.onDrive = null; this.others = []; this.looks = Math.floor(Math.random() * 7); this.fixed = new Set();
     const fix = (desc) => { const col = this.world.createCollider(desc.setFriction(1).setCollisionGroups(GROUP.fixed)); this.fixed.add(col.handle); return col; };
     fix(new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 1, z: 0 })));
     for (const s of statics) fix(RAPIER.ColliderDesc.cuboid(s.h.x, s.h.y, s.h.z).setTranslation(s.c.x, s.c.y, s.c.z).setRotation(qa.setFromAxisAngle(a.set(0, 1, 0), s.yaw)));
@@ -42,15 +42,15 @@ class Physics {
     this.world.createCollider(RAPIER.ColliderDesc.capsule(.13, .10).setCollisionGroups(GROUP.torso).setFriction(.2), this.torso);
   }
 
-  spawn(kind, pos, quat = new Q(), { fixed = false } = {}) {
+  spawn(kind, pos, quat = new Q(), { fixed = false, theirs = false } = {}) {
     const p = kind === 'doll' || KINDS[kind].brain ? this.makeDoll(pos, quat, KINDS[kind].brain) : this.make(kind, KINDS[kind], pos, quat, fixed);
-    if (kind !== 'gun') { const loose = this.things.filter(x => x !== p && !this.isHeld(x)), dolls = loose.filter(x => x.doll); if (p.doll && dolls.length >= MAX_DOLLS) this.remove(dolls[0]); else if (loose.length >= MAX_PROPS) this.remove(loose[0]); }
+    if (theirs) return p; if (kind !== 'gun') { this.onSpawn?.(p); const loose = this.things.filter(x => x !== p && !this.isHeld(x)), dolls = loose.filter(x => x.doll); if (p.doll && dolls.length >= MAX_DOLLS) this.remove(dolls[0]); else if (loose.length >= MAX_PROPS) this.remove(loose[0]); }
     return p;
   }
   // everything spawned, a ragdoll counting once
   get things() { return this.props.filter(p => p.kind !== 'gun' && (!p.doll || p.doll.parts[0] === p)); }
   makeDoll(pos, quat, mode) {
-    const doll = { id: this.id, parts: [], quiet: 0, low: {}, breaks: [] };
+    const doll = { id: this.id, parts: [], quiet: 0, low: {}, breaks: [], look: this.looks++ };
     for (const d of DOLL.parts) { const p = this.make('doll', d.K, d.c.clone().sub(DOLL_AT).applyQuaternion(quat).add(pos), quat.clone().multiply(d.r0), false); p.doll = doll; p.body.setAngularDamping(1.6); doll.parts.push(p); }
     doll.limits = []; doll.joints = []; const whole = [...doll.parts]; doll.parts.forEach((p, i) => { p.no = i; p.lump = whole; });
     for (const j of DOLL.joints) {
@@ -75,14 +75,14 @@ class Physics {
     for (const h of this.holds) if (h?.prop === p && h.la.y > 0) h.prop = low; const o = (out ? out.clone() : new V3(Math.random() - .5, .3, Math.random() - .5)).applyQuaternion(p.q.clone().invert()); o.y = 0; if (o.lengthSq() < 1e-6) o.set(1, 0, 0); o.normalize();
     // it sets crooked and stays that way: no swinging about like a rope
     const mid = new V3(), kink = new Q().setFromUnitVectors(Y1, o.clone().multiplyScalar(-Math.sin(CROOKED)).add(new V3(0, Math.cos(CROOKED), 0))), link = this.world.createImpulseJoint(RAPIER.JointData.fixed(mid, kink, mid, new Q()), p.body, low.body, true); link.setContactsEnabled(false); low.body.setRotation(low.q.copy(p.q).multiply(kink), true); this.refresh(low); for (const h of this.holds) if (h?.prop === low) { h.la.applyQuaternion(kink.clone().invert()); h.rel.multiply(kink); h.hq.copy(h.rel).invert(); }
-    const br = { no: 90 + no, limb: no, doll, a: p, b: low, at: mid, link, state: 'broken', out: o, pa: new V3() }; doll.breaks.push(br); if (doll.brain) knock(doll.brain, 9); this.gore('break', doll, br); return true;
+    const br = { no: 90 + no, limb: no, doll, a: p, b: low, at: mid, link, state: 'broken', out: o, pa: new V3() }; doll.breaks.push(br); if (doll.brain) knock(doll.brain, 9); if (p.remote) this.setRemote(p, true, p.theirs); this.onWound?.('break', doll, br); this.gore('break', doll, br); return true;
   }
   // a knock: bruises, and cuts or breaks if it is bad enough. power 0..1+
   hurt(p, at, power, push) {
-    if (!p.doll || p.dead || power < .10 || (p.sore ?? -1) > this.time) return; p.sore = this.time + .16; this.onHurt?.(p, at, Math.min(1.2, power)); const b = p.doll.brain; if (b && power > .30) knock(b, .7 + power * 1.6); if (p.no === 1 && power > .62 && p.doll.jaw.state === 'in') { const l = d.copy(at).sub(p.pos).applyQuaternion(qa.copy(p.q).invert()); if (l.y < -.035 && l.z < -.02) this.unjaw(p.doll); } if (power > .98) this.crack(p, push);
+    if (!p.doll || p.dead || power < .10 || (p.sore ?? -1) > this.time) return; p.sore = this.time + .16; this.onHurt?.(p, at, Math.min(1.2, power)); this.onBruise?.(p, at, Math.min(1.2, power)); const b = p.doll.brain; if (b && power > .30) knock(b, .7 + power * 1.6); if (p.no === 1 && power > .62 && p.doll.jaw.state === 'in') { const l = d.copy(at).sub(p.pos).applyQuaternion(qa.copy(p.q).invert()); if (l.y < -.035 && l.z < -.02) this.unjaw(p.doll); } if (power > .98) this.crack(p, push);
   }
   // a hard blow to the chin breaks the jaw: then it hangs open. `front` is how far its edge has split
-  unjaw(doll) { const j = doll.jaw; if (j.state !== 'in') return; j.state = 'broken'; j.front = -.046; j.vo = -9; j.vr = j.way * 4; if (doll.brain) knock(doll.brain, 9); this.gore('jawbreak', doll, j); }
+  unjaw(doll) { const j = doll.jaw; if (j.state !== 'in') return; j.state = 'broken'; j.front = -.046; j.vo = -9; j.vr = j.way * 4; if (doll.brain) knock(doll.brain, 9); this.onWound?.('jawbreak', doll, j); this.gore('jawbreak', doll, j); }
   loll(j, dt) { // hangs from its hinge, always wanting to point down
     const g = a.set(0, -1, 0).applyQuaternion(qa.copy(j.a.q).invert()), to = -.50 + Math.max(-.16, Math.min(.16, g.z * -.16)), lim = .24 + .76 * Math.min(1, Math.max(0, (j.front + .06) / .075)), tr = j.way * .17 + g.x * .12;
     j.vo += ((Math.max(-lim, to) - j.open) * 130 - j.vo * 10) * dt; j.vr += ((tr - j.roll) * 130 - j.vr * 10) * dt; j.open = Math.max(-1.0, Math.min(.02, j.open + j.vo * dt)); j.roll = Math.max(-.45, Math.min(.45, j.roll + j.vr * dt)); j.turn.setFromAxisAngle(a.set(1, 0, 0), j.open).multiply(qa.setFromAxisAngle(a.set(0, 0, 1), j.roll)); j.slip.set(j.way * .005, -.007, -.002).multiplyScalar(Math.min(1, -j.open * 3));
@@ -115,6 +115,16 @@ class Physics {
     if (p.no % 3 === 1 || p.doll.low[p.no]) { this.bent = 0; return false; } this.bent = e > .80 ? (this.bent ?? 0) + dt : 0; if (e > .35) this.pull = Math.max(this.pull, Math.min(1, e)); if (this.bent < .10) return false;
     const bow = want[0].clone().sub(want[1]).multiplyScalar(H.la.y < K.la.y ? 1 : -1); this.bent = 0; return this.crack(p, bow.lengthSq() > .01 ? bow : null);
   }
+  /* ---- other players' things ----
+     Everything loose belongs to whoever touched it last, and only they work out how it moves. For the rest of us it is a
+     solid thing that goes where we are told (sync.js). `theirs` is on while they have it in their hands. */
+  setRemote(p, on, theirs = false) {
+    for (const x of p.doll ? p.doll.parts : [p]) { if (x.dead) continue; x.theirs = on && theirs; x.free = 0; x.letgo = undefined; x.colliders.forEach(c => c.setCollisionGroups(x.theirs ? GROUP.held : GROUP.prop)); if (!!x.remote === on) continue; x.remote = on;
+      if (on) x.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true); else { const v = x.vel.clampLength(0, 14), w = x.w.clampLength(0, 30); x.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); x.body.setLinvel(v, true); x.body.setAngvel(w, true); } }
+  }
+  adopt(p, up) { if (p.doll?.brain) adopt(p.doll.brain, p.doll.parts, up); }
+  // move one of their parts along. Far jumps are made at once, so nothing in between gets swept away
+  carry(x, pos, q) { if (x.pos.distanceToSquared(pos) > 1) { x.body.setTranslation(pos, true); x.body.setRotation(q, true); } x.body.setNextKinematicTranslation(pos); x.body.setNextKinematicRotation(q); }
   gore(what, doll, j) { j.pa.copy(j.at).applyQuaternion(j.a.q).add(j.a.pos); this.onGore?.(what, doll, j); }
   make(kind, K, pos, quat, fixed) {
     const desc = fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic();
@@ -134,13 +144,13 @@ class Physics {
     for (const col of colliders) col.owner = p; this.byCollider ??= new Map(); colliders.forEach(col => this.byCollider.set(col.handle, p));
   }
   remove(p) {
-    if (p.dead) return; if (p.doll && !p.doll.gone) { p.doll.gone = true; p.doll.parts.forEach(x => this.remove(x)); return; }
+    if (p.dead) return; if (p.kind !== 'gun' && !p.doll?.gone) this.onGone?.(p); if (p.doll && !p.doll.gone) { p.doll.gone = true; p.doll.parts.forEach(x => this.remove(x)); return; }
     this.holds.forEach((h, i) => { if (h?.prop === p) this.release(i); });
     p.dead = true; p.colliders.forEach(col => this.byCollider.delete(col.handle)); this.world.removeRigidBody(p.body); this.props.splice(this.props.indexOf(p), 1);
   }
-  clear() { for (const p of [...this.props]) if (p.kind !== 'gun' && !this.isHeld(p)) this.remove(p); }
+  clear(which = () => true) { for (const p of [...this.props]) if (p.kind !== 'gun' && !this.isHeld(p) && which(p)) this.remove(p); }
   reset() { this.release(0); this.release(1); for (const p of [...this.props]) this.remove(p); for (const x of this.debris) this.world.removeRigidBody(x.body); this.debris.length = 0; }
-  isHeld(p) { return this.holds.some(h => h && (h.prop === p || p.doll && h.prop.lump === p.lump)); }
+  isHeld(p) { return p.theirs || this.holds.some(h => h && (h.prop === p || p.doll && h.prop.lump === p.lump)); }
   whole(p) { return p.lump ?? [p]; } // everything still attached to it
 
   refresh(p) {
@@ -164,7 +174,7 @@ class Physics {
     return best;
   }
   grab(i, palm, quat, { found, patient = false } = {}) {
-    const o0 = this.holds[1 - i]?.prop; found ??= this.nearest(palm, REACH, o0?.doll && o0.no === 0 ? o0 : null); /* one hand on the chest: the other one most likely wants its far side */ if (this.holds[i] || !found) return null; const p = found.prop, H = { prop: p, side: i, la: new V3(), rel: new Q(), hq: new Q(), anchor: new V3(), strain: 0, age: 0, loaded: false, slack: 0, jam: new V3(), patient, contacts: [] };
+    const o0 = this.holds[1 - i]?.prop; found ??= this.nearest(palm, REACH, o0?.doll && o0.no === 0 ? o0 : null); /* one hand on the chest: the other one most likely wants its far side */ if (this.holds[i] || !found) return null; const p = found.prop; if (p.remote) this.onClaim?.(p); const H = { prop: p, side: i, la: new V3(), rel: new Q(), hq: new Q(), anchor: new V3(), strain: 0, age: 0, loaded: false, slack: 0, jam: new V3(), patient, contacts: [] };
     if (p.kind === 'gun') { // always sits in the hand the right way round
       const o = this.holds[1 - i]; if (o?.prop === p) this.release(1 - i);
       if (p.body.isFixed()) p.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
@@ -205,11 +215,11 @@ class Physics {
   // a bare hand leaning on or hitting something
   // it shoves things along at walking pace, and never flings them however light they are
   press(p, at, gap, dt) {
-    const l = gap.length(); if (p.dead || l < 1e-5 || this.isHeld(p)) return; const n = b.copy(gap).divideScalar(l).clone(), dv = Math.min(l * 14, 2) - this.velocityAt(p, at, new V3()).dot(n); if (dv <= 0) return;
+    const l = gap.length(); if (p.dead || l < 1e-5 || this.isHeld(p)) return; const n = b.copy(gap).divideScalar(l).clone(), dv = Math.min(l * 14, 2) - this.velocityAt(p, at, new V3()).dot(n); if (dv <= 0) return; if (p.remote) this.onClaim?.(p);
     p.body.applyImpulseAtPoint(n.clone().multiplyScalar(Math.min(l * 900 * dt, ARM_FORCE * .8 * dt, dv * .5 / this.give(p, at, n))), at, true);
   }
   hit(p, at, vel) {
-    if (p.dead) return 0;
+    if (p.dead) return 0; if (p.theirs) return 0; if (p.remote) this.onClaim?.(p);
     const v = b.copy(vel).clampLength(0, 9).sub(this.velocityAt(p, at, d)), s = v.length(); if (s < .4 || p.body.isFixed()) return s;
     if (p.K.toughness && s > p.K.toughness + .6) { this.shatter(p, vel); return s; } if (p.doll) this.hurt(p, new V3().copy(at), (s - 1.2) / 4.5, new V3().copy(vel)); if (p.dead) return s;
     p.body.applyImpulseAtPoint(b.copy(vel).clampLength(0, 9).sub(this.velocityAt(p, at, d)).multiplyScalar(p.K.mass * (p.doll ? .6 : .34)), at, true); return s;
@@ -219,7 +229,7 @@ class Physics {
   sting(p, at, dv, way) { const power = (dv - 3.2) / 6; if (power > .10) (this.stings ??= []).push([p, new V3().copy(at), power, way]); }
   /* ---- breaking ---- */
   shatter(p, push = a.set(0, 0, 0)) {
-    if (p.dead) return; const { pos, q, vel, w } = p, P = pos.clone(), R = q.clone(), v = vel.clone().multiplyScalar(.45).addScaledVector(push, .18).clampLength(0, 5), W = w.clone().multiplyScalar(.4); this.remove(p); this.onBreak?.(P, v, p.kind);
+    if (p.dead) return; this.smashing = true; const { pos, q, vel, w } = p, P = pos.clone(), R = q.clone(), v = vel.clone().multiplyScalar(.45).addScaledVector(push, .18).clampLength(0, 5), W = w.clone().multiplyScalar(.4); this.remove(p); this.smashing = false; this.onBreak?.(P, v, p.kind);
     const flat = new Q(), half = Math.PI / 2, up = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]], kind0 = p.kind;
     const add = (kind, at, rot) => {
       const o = new V3(...at), out = o.clone().applyQuaternion(R), wp = out.clone().add(P); wp.y = Math.max(.03, wp.y);
@@ -252,24 +262,27 @@ class Physics {
   // targets[i] = { pos, quat } where each hand wants to be; head = the player's head
   step(dt, targets, head) {
     this.time += dt; const two = this.holds[0] && this.holds[0].prop === this.holds[1]?.prop;
-    const calm = p => { p.vel.copy(p.body.linvel()); p.w.copy(p.body.angvel()); if (p.vel.lengthSq() > 196) p.body.setLinvel(p.vel.setLength(14), true); if (p.w.lengthSq() > 900) p.body.setAngvel(p.w.setLength(30), true); };
+    const calm = p => { p.vel.copy(p.body.linvel()); p.w.copy(p.body.angvel()); if (p.remote) return; if (p.vel.lengthSq() > 196) p.body.setLinvel(p.vel.setLength(14), true); if (p.w.lengthSq() > 900) p.body.setAngvel(p.w.setLength(30), true); };
     this.props.forEach(calm);
     const aims = this.resist(targets, dt); this.holds.forEach((H, i) => { if (H) this.drive(H, aims[i], targets[i].quat, dt, two ? .35 : 1); });
     this.bend(targets, dt);
     this.props.forEach(p => { calm(p); p.speed = p.vel.length(); (p.was ??= new V3()).copy(p.vel); }); // nothing ever moves faster than a hard throw, however it got squeezed
     if (head) { const y = Math.max(.24, head.y - .34), t = this.torso.translation(), to = { x: head.x, y, z: head.z }; if (Math.hypot(t.x - to.x, t.y - y, t.z - to.z) > .12) this.torso.setTranslation(to, true); this.torso.setNextKinematicTranslation(to); }
-    for (const p of this.props) if (p.doll?.parts[0] === p) { p.doll.quiet -= dt; this.stiffen(p.doll, dt); if (p.doll.jaw.state === 'broken') this.loll(p.doll.jaw, dt); if (p.doll.brain) live(this, p.doll, dt, head); }
+    for (const p of this.props) if (p.doll?.parts[0] === p) { p.doll.quiet -= dt; if (!p.remote) this.stiffen(p.doll, dt); if (p.doll.jaw.state === 'broken') this.loll(p.doll.jaw, dt); if (p.doll.brain && !p.remote) live(this, p.doll, dt, this.closest(p.pos, head)); }
+    this.onDrive?.(dt);
     this.world.timestep = dt; this.world.step();
 
     for (const p of this.props) if (p.letgo !== undefined && this.whole(p)[0] === p) { if (this.isHeld(p)) this.whole(p).forEach(x => x.letgo = undefined); else this.settle(p, targets, dt); }
-    const broken = [], tp = this.torso.translation(), inBelly = p => Math.hypot(p.pos.x - tp.x, p.pos.z - tp.z) < .42 && p.pos.y > tp.y - .5 && p.pos.y < tp.y + .5 && p.colliders.some(col => { const r = col.projectPoint(tp, true); return r.isInside || Math.hypot(r.point.x - tp.x, r.point.z - tp.z) < .11 && Math.abs(r.point.y - tp.y) < .24; });
+    const claims = new Set(), broken = [], tp = this.torso.translation(), inBelly = p => Math.hypot(p.pos.x - tp.x, p.pos.z - tp.z) < .42 && p.pos.y > tp.y - .5 && p.pos.y < tp.y + .5 && p.colliders.some(col => { const r = col.projectPoint(tp, true); return r.isInside || Math.hypot(r.point.x - tp.x, r.point.z - tp.z) < .11 && Math.abs(r.point.y - tp.y) < .24; });
     for (const p of this.props) {
       this.refresh(p); p.touch.length = 0; p.quiet -= dt;
       if (p.free > 0 && (p.free -= dt) <= 0 && !this.isHeld(p)) if (inBelly(p)) p.free = .05; else p.colliders.forEach(col => col.setCollisionGroups(GROUP.prop));
-      if (p.body.isSleeping() || p.body.isFixed()) continue; let worst = 0, by = null, spot = null, way = null;
+      if (p.remote) { if (head && !p.theirs && inBelly(p)) claims.add(p); continue; } // walked into it
+      if (p.body.isSleeping() || p.body.isFixed()) continue; const shoves = p.kind !== 'gun' && (p.speed > .25 || this.isHeld(p)); let worst = 0, by = null, spot = null, way = null;
       for (const col of p.colliders) this.world.contactPairsWith(col, o => {
-        let J = 0, near = false; const other = this.byCollider.get(o.handle), n = new V3();
-        this.world.contactPair(col, o, (m, flipped) => { for (let k = 0; k < m.numContacts(); k++) { J += m.contactImpulse(k); if (m.contactDist(k) < .006) near = true; } if (m.numContacts()) n.copy(m.normal()).multiplyScalar(flipped ? 1 : -1); });
+        let J = 0, near = false; const other = this.byCollider.get(o.handle), n = new V3(); let hits = false;
+        this.world.contactPair(col, o, (m, flipped) => { for (let k = 0; k < m.numContacts(); k++) { J += m.contactImpulse(k); if (m.contactDist(k) < .006) near = true; hits = true; } if (m.numContacts()) n.copy(m.normal()).multiplyScalar(flipped ? 1 : -1); });
+        if (hits && shoves && other?.remote && !other.theirs && other.vel.lengthSq() < p.vel.lengthSq() + .01) claims.add(other); // what my things knock into is mine too
         if (J > worst) { worst = J; by = o; way = n; if (p.doll) this.world.contactPair(col, o, m => { if (m.numSolverContacts()) spot = m.solverContactPoint(0); }); }
         if (near && (this.fixed.has(o.handle) || other && n.y > .5 && !this.isHeld(other) && other.vel.lengthSq() < .5)) p.touch.push(n);
       });
@@ -278,7 +291,7 @@ class Physics {
       if (p.doll && spot && !(other(this, by)?.doll === p.doll)) this.sting(p, spot, Math.min(worst / p.K.mass, a.copy(p.vel).sub(p.was).length() * 1.2), way);
       if (p.K.toughness && (dv > p.K.toughness || p.speed > p.K.smash && dv > 1)) broken.push(p);
     }
-    broken.forEach(p => this.shatter(p)); for (const [p, at, power, way] of this.stings?.splice(0) ?? []) this.hurt(p, at, power, way);
+    for (const p of claims) this.onClaim?.(p, true); broken.forEach(p => this.shatter(p)); for (const [p, at, power, way] of this.stings?.splice(0) ?? []) this.hurt(p, at, power, way);
 
     this.holds.forEach((H, i) => {
       if (!H) return; this.anchor(H); H.age += dt; H.contacts = H.prop.touch;
@@ -290,6 +303,8 @@ class Physics {
     }
     this.debris = this.debris.filter(x => x.fade > 0 || (this.world.removeRigidBody(x.body), false));
   }
+  // of all the players' heads, the nearest
+  closest(pos, head) { let best = head, d = head ? pos.distanceToSquared(head) : 1e9; for (const h of this.others) { const e = pos.distanceToSquared(h); if (e < d) { d = e; best = h; } } return best; }
   // snap turns swing whatever is in your hands along with you
   swing(pivot, yaw) {
     qa.setFromAxisAngle(a.set(0, 1, 0), yaw); const done = new Set();

@@ -18,9 +18,18 @@ Desktop: WASD, Shift to run, Space to jump, V for view, E to grab, G for the spa
 
 The mirror and the computer stay in one spot, right in front of where you start.
 
+## Play together
+Press **Play together** on the menu page, or **PLAY** on the computer in the game (poke it, no need to take the headset off).
+- **Host private** gives you a six-number code to share. **Host public** also puts your lobby on the list everyone sees. Up to 8 players.
+- Everyone sees the same props, ragdolls and NPCs. You can hand things over, or take them out of someone's hands; one player holds a thing at a time.
+- If the host leaves, the longest-standing player takes over and the code stays the same.
+- Names are picked from a list, so there is no free text. Players connect directly to the host, which means the host and guest can see each other's IP address.
+
+How it works: `src/signal.js` finds players over free public MQTT brokers (inside a lobby everything is encrypted with the code), `src/net.js` connects them with WebRTC, and `src/sync.js` keeps their worlds the same. There is no game server and no TURN relay, so a few strict networks cannot connect.
+
 ## Develop
 - `python -m http.server 8123`, then open http://localhost:8123. There is no build step.
-- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, and `node tests/bodies.test.mjs` the NPCs, broken bones, the jaw, and that nothing ever comes off (run `npm install` first).
+- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/bodies.test.mjs` the NPCs, broken bones, the jaw, and that nothing ever comes off (run `npm install` first).
 - `python3 tools/sounds.py <folder>` re-cuts the sounds from the packs listed in THIRD_PARTY.md.
 - `npm run sculpt` re-bakes the ape and the spawn gun in `assets/` from `tools/sculpt.mjs`.
 

@@ -63,4 +63,9 @@ export function live(P, doll, dt, head) {
     dq.copy(g.q).multiply(x.q.clone().invert()); if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w); const l = Math.hypot(dq.x, dq.y, dq.z), w = new V3(dq.x, dq.y, dq.z).multiplyScalar(l > 1e-6 ? 2 * Math.atan2(l, dq.w) / l * .22 / dt : 0).clampLength(0, 9).sub(x.w); x.w.add(w.multiplyScalar(s).clampLength(0, spinCap)); x.body.setAngvel(x.w, true);
   });
 }
+// this ape was somebody else's to think for until now: carry on from however it is standing or lying
+export function adopt(b, parts, up) {
+  const T = parts[0], f = e1.set(0, 0, -1).applyQuaternion(T.q); b.x = T.pos.x; b.z = T.pos.z; b.y = Math.max(0, T.pos.y - .24); b.floor = b.y; if (Math.hypot(f.x, f.z) > .3) b.yaw = b.goal = Math.atan2(-f.x, -f.z);
+  b.plants.forEach((p, i) => { p.k = 1; p.yaw = b.yaw; p.p.copy(parts[4 + i * 3].pos).setY(0); }); b.walk = b.speed = b.lean = b.feel = 0; b.rest = 1; b.life = up ? 1 : 0; b.down = up ? 0 : .8;
+}
 export function knock(b, seconds) { if (b.out) return; b.down = Math.max(b.down, seconds); b.life = 0; }

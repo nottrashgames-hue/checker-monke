@@ -23,10 +23,13 @@ export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatr
   put(new THREE.Mesh(new THREE.PlaneGeometry(.486, .324), new THREE.MeshBasicMaterial({ map: st })), 0, .755, -.050);
 
   /* ---- keys: one mesh, one label atlas ---- */
-  const keys = [], W = .53;
-  const row = (r, list) => list.forEach((k, i) => { const w = W / list.length; keys.push({ ...k, x: -W / 2 + w * (i + .5), y: (1.5 - r) * PITCH, hw: w / 2 - .004, hh: PITCH / 2 - .004, down: 0, lit: 0, shown: -1 }); });
-  row(0, palette.map((p, i) => ({ act: ['preset', i], bg: p[1], bg2: p[2] })));
-  row(1, [['RED', '#d8382f'], ['GREEN', '#2f9a3c'], ['BLUE', '#2f62d8']].map(([label, bg], i) => ({ act: ['channel', i], label, bg, ink: '#fff' })));
+  const keys = [], W = .53; let page = 0; // 0: your colour, 1: multiplayer. `on` says which pages a key is on
+  const row = (r, list, on) => list.forEach((k, i) => { const w = W / list.length; keys.push({ ...k, on, x: -W / 2 + w * (i + .5), y: (1.5 - r) * PITCH, hw: w / 2 - .004, hh: PITCH / 2 - .004, down: 0, lit: 0, shown: -1 }); });
+  row(0, palette.map((p, i) => ({ act: ['preset', i], bg: p[1], bg2: p[2] })), 0);
+  const go = (label, page) => ({ act: ['page', page], label, bg: '#17330f', ink: '#9dffb0' }), act = (label, what, bg) => ({ act: ['lobby', what], label, bg, ink: '#fff' });
+  row(0, [act('HOST PUBLIC', 'public', '#c65310'), act('HOST PRIVATE', 'private', '#7a4ac2'), act('NEXT LOBBY', 'next', '#2f62d8')], 1);
+  row(1, [act('JOIN', 'join', '#2f9a3c'), act('LEAVE', 'leave', '#d8382f'), act('ERASE', 'erase', '#5c6b73'), go('COLORS', 0)], 1);
+  row(1, [['RED', '#d8382f'], ['GREEN', '#2f9a3c'], ['BLUE', '#2f62d8']].map(([label, bg], i) => ({ act: ['channel', i], label, bg, ink: '#fff' })).concat(go('PLAY', 1)), 0);
   for (const r of [0, 1]) row(2 + r, [1, 2, 3, 4, 5].map(d => (d + r * 5) % 10).map(d => ({ act: ['digit', d], label: '' + d, bg: '#fbf6e9', ink: '#22302a' })));
   const AW = 4, AH = Math.ceil(keys.length / AW), ac = document.createElement('canvas'); ac.width = AW * CELL * 2; ac.height = AH * CELL; const a = ac.getContext('2d');
   a.textAlign = 'center'; a.textBaseline = 'middle';
@@ -35,7 +38,7 @@ export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatr
     const X = (i % AW) * CELL * 2, Y = Math.floor(i / AW) * CELL;
     if (k.bg2) { const gr = a.createLinearGradient(X, Y, X + CELL * 2, Y + CELL); gr.addColorStop(0, k.bg2); gr.addColorStop(1, k.bg); a.fillStyle = gr; } else a.fillStyle = k.bg;
     a.fillRect(X, Y, CELL * 2, CELL);
-    if (k.label) { a.fillStyle = k.ink; a.font = `800 ${k.label.length > 1 ? 58 : 100}px "Trebuchet MS", sans-serif`; a.save(); a.translate(X + CELL, Y + CELL / 2 + 5); a.scale((CELL * 2 / CELL) * (k.hh / k.hw), 1); a.fillText(k.label, 0, 0); a.restore(); }
+    if (k.label) { a.fillStyle = k.ink; a.font = `800 ${k.label.length > 1 ? 58 : 100}px "Trebuchet MS", sans-serif`; a.save(); a.translate(X + CELL, Y + CELL / 2 + 5); { const sq = CELL * 2 / CELL * (k.hh / k.hw); a.scale(Math.min(sq, (CELL * 2 - 24) / a.measureText(k.label).width), 1); } a.fillText(k.label, 0, 0); a.restore(); }
     // corners: 4 on the cap, then 4 walls; the walls sample one plain texel of the cell
     const u0 = (X + 4) / ac.width, u1 = (X + CELL * 2 - 4) / ac.width, v0 = 1 - (Y + CELL - 4) / ac.height, v1 = 1 - (Y + 4) / ac.height, s = [[-1, -1], [1, -1], [1, 1], [-1, 1]], t = .005;
     const vert = (c, top, U, V, shade) => { pos.push(k.x + c[0] * (k.hw - (top ? t : 0)), k.y + c[1] * (k.hh - (top ? t : 0)), top ? KEY_H : 0); uv.push(U, V); col.push(shade, shade, shade); };
@@ -67,10 +70,24 @@ export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatr
   const boxes = [box(0, .285, -.35, .265, .64), box(.2, .372, -.35, .06, .64), box(.3, .98, -.36, -.045, .61)];
 
   const inv = deck.matrixWorld.clone().invert(), p = new V3(), hands = [0, 1].map(() => ({ armed: false, held: null }));
-  const find = (q, m = .004) => keys.find(k => Math.abs(q.x - k.x) < k.hw + m && Math.abs(q.y - k.y) < k.hh + m);
+  const find = (q, m = .004) => keys.find(k => (k.on ?? page) === page && Math.abs(q.x - k.x) < k.hw + m && Math.abs(q.y - k.y) < k.hh + m);
   const o = new V3(), d = new V3();
+  // l: { code, typed, list, players, status, error, pick }
+  function lobbyPage(l) {
+    const mono = (w, n) => g.font = `${w} ${n}px "Roboto Mono","DejaVu Sans Mono",Menlo,Consolas,monospace`, say = (t, x, y, n, c, align = 'left', w = 700) => { mono(w, n); g.fillStyle = c; g.textAlign = align; g.fillText(t, x, y, 912 - (align === 'left' ? x - 48 : 0)); };
+    g.fillStyle = '#0d1f16'; g.fillRect(0, 0, 960, 640); g.textBaseline = 'middle'; say('PLAY TOGETHER', 48, 72, 62, '#9dffb0'); g.fillStyle = '#2d6a41'; g.fillRect(48, 120, 864, 4); g.fillRect(48, 534, 864, 4);
+    if (l.code) {
+      say(l.open ? 'PUBLIC LOBBY' : 'PRIVATE LOBBY', 48, 168, 36, '#5fbf78'); say(l.code, 48, 240, 96, '#eafff0'); say(`${l.players.length}/8`, 912, 240, 60, '#9dffb0', 'right');
+      l.players.forEach((p, i) => { const x = 48 + (i >> 2) * 440, y = 325 + (i & 3) * 52; g.fillStyle = p.fur; g.beginPath(); g.arc(x + 14, y - 2, 14, 0, 7); g.fill(); mono(700, 34); g.fillStyle = p.me ? '#eafff0' : '#6fcf88'; g.textAlign = 'left'; g.fillText(p.name + (p.me ? ' *' : ''), x + 42, y, 380); });
+    } else {
+      say('CODE', 48, 200, 44, '#5fbf78'); for (let i = 0; i < 6; i++) { g.strokeStyle = i === l.typed.length ? '#9dffb0' : '#2d6a41'; g.lineWidth = 5; g.strokeRect(220 + i * 114, 152, 98, 96); if (l.typed[i]) say(l.typed[i], 269 + i * 114, 203, 76, '#eafff0', 'center'); }
+      say(l.list.length ? 'PUBLIC LOBBIES' : 'NO PUBLIC LOBBIES RIGHT NOW', 48, 296, 34, '#5fbf78'); const at = Math.max(0, Math.min(l.list.length - 4, l.list.findIndex(x => x.code === l.typed) - 1));
+      l.list.slice(at, at + 4).forEach((x, i) => { const y = 346 + i * 46, on = x.code === l.typed; if (on) { g.fillStyle = '#1d4a2f'; g.fillRect(36, y - 23, 888, 46); } const c = on ? '#eafff0' : '#6fcf88'; say(x.code, 56, y, 34, c); mono(700, 34); g.fillText(x.name, 230, y, 540); say(`${x.n}/8`, 904, y, 34, c, 'right'); });
+    }
+    say(l.error || l.status, 48, 588, 34, l.error ? '#ff9a7a' : '#9dffb0', 'left', 600);
+  }
   const api = {
-    group, boxes, keys, deck, onKey: null,
+    group, boxes, keys, deck, onKey: null, get page() { return page; }, set page(n) { page = n; for (const k of keys) k.shown = -1; },
     // tips: world-space index fingertips. Only a push from above counts, once per push.
     poke(tips) {
       tips.forEach((tip, i) => {
@@ -92,13 +109,14 @@ export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatr
       let dirty = false; const P = kg.attributes.position, C = kg.attributes.color, e = 1 - Math.exp(-22 * dt);
       for (const k of keys) {
         const to = k.push || 0; k.down = to > k.down ? to : k.down + (to - k.down) * e; k.lit += ((k.want || 0) - k.lit) * e; k.push = k.want = 0;
-        const s = k.down * 1000 + k.lit; if (Math.abs(s - k.shown) < .004) continue; k.shown = s; dirty = true;
-        for (let i = 0; i < 20; i++) { const v = k.v + i; if (i < 4 || (i - 4) % 4 > 1) P.setZ(v, KEY_H - k.down); const b = base[v * 3] * (.86 + .5 * k.lit); C.setXYZ(v, b, b, b); }
+        const s = k.down * 1000 + k.lit; if (Math.abs(s - k.shown) < .004) continue; k.shown = s; dirty = true; const off = (k.on ?? page) !== page;
+        for (let i = 0; i < 20; i++) { const v = k.v + i; if (i < 4 || (i - 4) % 4 > 1) P.setZ(v, off ? -.01 : KEY_H - k.down); else P.setZ(v, off ? -.01 : 0); const b = base[v * 3] * (.86 + .5 * k.lit); C.setXYZ(v, b, b, b); }
       }
       if (dirty) P.needsUpdate = C.needsUpdate = true;
     },
     // state: { name, rgb:[0-9 x3], channel, fur, tip }
     draw(s) {
+      if (page) { lobbyPage(s.lobby); st.needsUpdate = true; return; }
       g.fillStyle = '#0d1f16'; g.fillRect(0, 0, 960, 640); g.textBaseline = 'middle';
       const mono = (w, n) => g.font = `${w} ${n}px "Roboto Mono","DejaVu Sans Mono",Menlo,Consolas,monospace`;
       g.fillStyle = '#9dffb0'; mono(700, 62); g.textAlign = 'left'; g.fillText('YOUR COLOR', 48, 72);

@@ -6,6 +6,10 @@ import { createWorld } from './world.js';
 import { createPhysics } from './physics.js';
 import { loadFlesh } from './flesh.js';
 import { createItems, loadSculpts } from './items.js';
+import { Net, randomName, nameOf } from './net.js';
+import { Sync } from './sync.js';
+import { createPlayers } from './players.js';
+import { createPanel } from './lobby.js';
 import * as sfx from './audio.js';
 
 const V3 = THREE.Vector3, $ = id => document.getElementById(id), Y = new V3(0, 1, 0);
@@ -31,9 +35,9 @@ let colour = 0, rgb = [0, 0, 0], channel = 0, world = null;
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} }, hex = c => '#' + c.getHexString();
 const paint = (name, fur, tip, skin) => {
   U.uFur.value.set(fur); U.uTip.value.set(tip); U.uSkin.value.set(skin); save('fur', colour); save('rgb', rgb.join(''));
-  screen = { name, fur: hex(U.uFur.value), tip: hex(U.uTip.value) }; redraw();
+  screen = { name, fur: hex(U.uFur.value), tip: hex(U.uTip.value) }; redraw(); recolour?.();
 };
-let screen = null; const redraw = () => world?.computer.draw({ ...screen, rgb, channel });
+let screen = null, recolour = null, lobby = { code: '', typed: '', list: [], players: [], status: '', error: '' }; const redraw = () => world?.computer.draw({ ...screen, rgb, channel, lobby });
 const setColour = i => { colour = (i + PALETTE.length) % PALETTE.length; const p = PALETTE[colour], n = parseInt(p[1].slice(1), 16); rgb = [16, 8, 0].map(s => Math.round((n >> s & 255) / 255 * 9)); paint(...p); };
 const setRGB = v => {
   colour = -1; rgb = v; const s = rgb.map(d => d / 9), css = c => `rgb(${c.map(x => Math.round(x * 255)).join(',')})`, mix = (c, t, k) => c.map((x, i) => x + (t[i] - x) * k);
@@ -43,12 +47,38 @@ const setRGB = v => {
 const loco = new Locomotion(); world = createWorld(scene, U, PALETTE); loco.boxes.push(...world.boxes);
 { let f = 0, m = ''; try { f = +localStorage.getItem('fur') || 0; m = localStorage.getItem('rgb') || ''; } catch {} f === -1 && /^\d{3}$/.test(m) ? setRGB([...m].map(Number)) : setColour(f < 0 ? 0 : f); }
 world.computer.onKey = ([what, n], side) => {
-  if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
-  sfx.key(what); if (side >= 0) buzz(side, .5, 22);
+  if (what === 'page') { world.computer.page = n; listen(); redraw(); } else if (what === 'lobby') lobbyKey(n); else if (what === 'digit' && world.computer.page) { typed = (typed.length > 5 ? '' : typed) + n; net.error = ''; tellLobby(); }
+  else if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
+  sfx.key(what === 'page' || what === 'lobby' ? 'channel' : what); if (side >= 0) buzz(side, .5, 22);
 };
 const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'shaft', 'gob', 'upper', 'lower']), loadFlesh()]);
 const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
+
+/* ---------- other players ---------- */
+let myName = null; try { myName = JSON.parse(localStorage.getItem('name')); } catch {} if (!Array.isArray(myName) || !nameOf(myName) || /undefined/.test(nameOf(myName))) { myName = randomName(); save('name', JSON.stringify(myName)); }
+const net = new Net(() => ({ name: myName, look: [U.uFur, U.uTip, U.uSkin].map(c => hex(c.value)) })), sync = new Sync(physics, { tell: (x, to) => net.tell(x, to), blast: b => net.blast(b) }), players = createPlayers(scene, avatar, { U, stencil: world.stencil, reflMatrix: world.reflMatrix });
+let typed = '', lobbies = [], crowd = 0, repaint = 0; const panel = createPanel($('mp'), { host: o => net.host(o), join: c => net.join(c), leave: () => net.leave(), onOpen: on => { $('ui').classList.toggle('friends', on); listen(); tellLobby(); } });
+// the list of public lobbies is only fetched while somebody is looking at it
+function listen() { const want = (panel.open || world.computer.page === 1) && !net.online; if (want && !net.unwatch) net.watch(l => { lobbies = l.sort((a, b) => a.code < b.code ? -1 : 1); tellLobby(); }); else if (!want && net.unwatch) { net.unwatch(); lobbies = []; } }
+function tellLobby() {
+  const list = [...net.roster].sort((a, b) => a[0] - b[0]).map(([no, i]) => ({ name: nameOf(i.name), fur: i.look[0], me: no === net.no })), status = { off: panel.open || world.computer.page ? 'Type a code, or host your own.' : '', busy: 'Connecting...', on: list.length > 1 ? '' : 'Waiting for others to join.', moving: 'The host left. Getting everyone back together...' }[net.state];
+  lobby = { state: net.state, code: net.online ? net.code : '', open: net.open, typed, list: lobbies, players: list, status, error: net.error }; panel.draw(lobby); if (world.computer.page) redraw(); $('who').textContent = lobby.code ? `Lobby ${lobby.code}, ${list.length} playing` : '';
+}
+function lobbyKey(what) {
+  if (what === 'public' || what === 'private') net.host(what === 'public'); else if (what === 'leave') net.leave(); else if (net.online) return; else if (what === 'join') net.join(typed); else if (what === 'erase') typed = typed.slice(0, -1); else if (what === 'next' && lobbies.length) typed = lobbies[(lobbies.findIndex(l => l.code === typed) + 1) % lobbies.length].code;
+  tellLobby();
+}
+net.onState = () => { sync.hostNo = net.hostNo; if (sync.on) sync.roster([...net.roster.keys()]); if (net.state === 'on' && net.roster.size > crowd && crowd && mode !== 'menu') sfx.key('preset'); crowd = net.state === 'on' ? net.roster.size : 0; listen(); tellLobby(); };
+net.onJoined = first => { sync.hostNo = net.hostNo; sync.start(net.no, first); sync.roster([...net.roster.keys()]); if (!first && mode !== 'menu') stepAside(); };
+net.onGuest = no => sync.greet(no); net.onLeft = () => sync.stop(); net.onBlob = (no, v) => sync.got(no, v);
+net.onEvent = (no, m) => { if (m.e === 'tap') { const p = players.all.get(no); if (p?.on && (m.h === 0 || m.h === 1) && m.p >= 0 && m.p <= 1 && mode !== 'menu') { const at = p.hands[m.h].palm; sfx.tapAt((.2 + m.p * .8) * loud(at) ** 2, side(at), m.w === 'wood' ? 'wood' : 'ground'); } } else sync.hear(no, m); };
+sync.onSound = (p, power) => physics.onImpact(p, power); sync.onArrive = (p, from) => { items.arrive(p, players.all.get(from)?.gun?.pos.clone()); if (mode !== 'menu' && loud(p.pos) > .2) sfx.zap(); };
+items.mayClear = p => sync.mayClear(p); recolour = () => { clearTimeout(repaint); repaint = setTimeout(() => net.changed(), 250); };
+addEventListener('pagehide', () => net.leave());
+// everyone starts in the same place, so stand next to each other rather than inside each other
+const spot = () => { const k = sync.on ? net.no % 8 : 0; return [k ? (k & 1 ? 1 : -1) * Math.ceil(k / 2) * .85 : 0, k > 4 ? .9 : 0]; };
+function stepAside() { const h = toWorld(headL), [x, z] = spot(); if (Math.hypot(h.x, h.z) > 1) return; loco.pos.x += x - h.x; loco.pos.z += z - h.z; loco.reset(headL, handsL, toWorld); }
 
 /* ---------- shared player state (rig-local) ---------- */
 let rigYaw = 0, mode = 'menu', third = true, snapReady = true;
@@ -58,13 +88,13 @@ const rigQ = new THREE.Quaternion(), toWorld = p => p.clone().applyQuaternion(ri
 const turn = a => { const h = toWorld(headL); rigYaw += a; rigQ.setFromAxisAngle(Y, rigYaw); loco.pos.add(h.sub(toWorld(headL))); hand.forEach((_, i) => { loco.hands[i].last.sub(h2()).applyAxisAngle(Y, a).add(h2()); loco.hands[i].touching = false; }); physics.swing(h2(), a); loco.turned(a); loco.rebase(headL, handsL, toWorld); };
 const h2 = () => toWorld(headL);
 const buzz = (i, a, ms) => { try { hand[i].source?.gamepad?.hapticActuators?.[0]?.pulse(a, ms); } catch {} };
-loco.onTap = (i, p, what) => { if (mode === 'menu') return; sfx.tap(i, p, what); buzz(i, .2 + p * .5, 28 + p * 30); };
+loco.onTap = (i, p, what) => { if (mode === 'menu') return; if (sync.on) sync.tell({ e: 'tap', h: i, p: +p.toFixed(2), w: what === 'wood' ? 'wood' : 'ground' }); sfx.tap(i, p, what); buzz(i, .2 + p * .5, 28 + p * 30); };
 loco.onLand = v => { if (mode !== 'menu') sfx.land(Math.min(1, v / 8)); };
 
 /* ---------- hands and props ---------- */
 loco.held = physics.holds; loco.onPress = (i, p, at, gap, dt) => physics.press(p, at, gap, dt); loco.onHit = (i, p, at, v) => physics.hit(p, at, v);
 const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14), ear = new V3(), side = p => { ear.setFromMatrixColumn((renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).matrixWorld, 0); const d = p.distanceTo(headW); return (p.x - headW.x) * ear.x / (d + .3) + (p.y - headW.y) * ear.y / (d + .3) + (p.z - headW.z) * ear.z / (d + .3); };
-physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos), side(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
+physics.onImpact = (p, power) => { sync.thud(p, power); if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos), side(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
 physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel', side(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
 // a bone or a jaw breaks: a wet crack, a jolt, and it gets on your hands
 physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what, loud(j.pa), side(j.pa)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, 1, 110); U.uBlood.value.setComponent(i, 1); } };
@@ -170,9 +200,9 @@ function steady(H, G, t, i, dt) {
   const k = G.age < .03 ? 1 : 1 - Math.exp(-22 * dt); physics.handQuat(i, sq); H.off ??= new V3(); H.offQ ??= new THREE.Quaternion(); H.off.lerp(sv.copy(G.anchor).sub(t.pos), k); H.palm.copy(t.pos).add(H.off); sv.copy(H.palm).sub(G.anchor).clampLength(0, .012); H.palm.copy(G.anchor).add(sv);
   sq.premultiply(tmpQ.copy(t.quat).invert()); H.offQ.slerp(sq, k); H.q.copy(t.quat).multiply(H.offQ); 
 }
-const targets = [0, 1].map(() => ({ pos: new V3(), quat: new THREE.Quaternion() }));
+const nobody = [0, 1].map(() => ({ pos: new V3(0, 90, 0), quat: new THREE.Quaternion() })), targets = [0, 1].map(() => ({ pos: new V3(), quat: new THREE.Quaternion() }));
 function simulate(dt) {
-  loco.shapes.length = 0; for (const p of physics.props) if (!physics.isHeld(p) && p.letgo === undefined && !p.body.isFixed() && p.pos.distanceToSquared(headW) < 4) loco.shapes.push(...p.shapes);
+  loco.shapes.length = 0; for (const p of physics.props) if (!physics.isHeld(p) && p.letgo === undefined && !p.theirs && !p.body.isFixed() && p.pos.distanceToSquared(headW) < 4) loco.shapes.push(...p.shapes);
   loco.step(dt, headL, handsL, toWorld);
   headW.copy(toWorld(headL)); headQW.copy(rigQ).multiply(headQL);
   hand.forEach((H, i) => {
@@ -181,7 +211,7 @@ function simulate(dt) {
     clearGround(H, H.palm); if (Math.abs(H.up.dot(H.fwd)) > .98) H.up.set(0, 1, .2);
     H.curl = L.touching ? H.want.map(c => c * .25) : H.want;
   });
-  if (mode !== 'menu') physics.step(dt, targets, headW);
+  if (mode !== 'menu') physics.step(dt, targets, headW); else if (sync.on) physics.step(dt, nobody, null); // the shared world carries on behind the menu
   // a hand that holds something goes where the thing is: heavy things lag, jammed things stop
   physics.holds.forEach((G, i) => { if (!G) return; const H = hand[i], g = G.prop === items.gun; if (G.prop.doll) steady(H, G, targets[i], i, dt); else { H.palm.copy(G.anchor); physics.handQuat(i, H.q); } H.fwd.set(0, 0, -1).applyQuaternion(H.q); H.up.set(0, 1, 0).applyQuaternion(H.q); H.curl = g ? [.35 + H.want[0] * .5, .85, .5] : [.42, .42, .35]; });
   avatar.update(dt, headW, headQW, hand, loco.vel);
@@ -192,8 +222,8 @@ function frame(now, xf) {
   if (manual && !xf) return; const raw = Math.min(.1, (now - last) / 1000 || .011); last = now; tick(raw, xf);
 }
 function tick(raw, xf) {
-  U.uTime.value += raw; const vr = mode === 'vr';
-  if (vr) { if (!xf || !readXR(xf)) return; if (xrFirst) { xrFirst = false; loco.pos.set(-headL.x, BODY_H + .02 - headL.y, 0); rigYaw = 0; rigQ.identity(); loco.reset(headL, handsL, toWorld); const f = new V3(0, 0, -1).applyQuaternion(headQL); turn(-Math.atan2(-f.x, -f.z)); loco.pos.x -= toWorld(headL).x; loco.pos.z -= toWorld(headL).z; loco.reset(headL, handsL, toWorld); } }
+  sync.T = performance.now() - raw * 1000; U.uTime.value += raw; const vr = mode === 'vr';
+  if (vr) { if (!xf || !readXR(xf)) return; if (xrFirst) { xrFirst = false; loco.pos.set(-headL.x, BODY_H + .02 - headL.y, 0); rigYaw = 0; rigQ.identity(); loco.reset(headL, handsL, toWorld); const f = new V3(0, 0, -1).applyQuaternion(headQL); turn(-Math.atan2(-f.x, -f.z)); loco.pos.x += spot()[0] - toWorld(headL).x; loco.pos.z += spot()[1] - toWorld(headL).z; loco.reset(headL, handsL, toWorld); } }
   // big hitches are cut into small steps so the physics never tunnels
   const n = Math.ceil(raw / .018), dt = raw / n; for (let i = 0; i < n; i++) { if (!vr) readDesktop(dt, mode === 'menu'); simulate(dt); }
   rig.position.copy(loco.pos); rig.quaternion.copy(rigQ);
@@ -204,6 +234,8 @@ function tick(raw, xf) {
   if (vr) { world.computer.poke(avatar.tips.map((t, i) => physics.holds[i] ? away : t)); const g = gunHand(); if (g >= 0 && !physics.holds[1 - g] && items.poke(avatar.tips[1 - g])) buzz(1 - g, .5, 22); } else if (mode === 'desktop') world.computer.hover(aimKey());
   if (physics.pull > .02 && (strain -= raw) < 0) { strain = .05; for (const i of [0, 1]) buzz(i, .12 + physics.pull * .5, 40); }
   for (const k of ['x', 'y']) U.uBlood.value[k] = Math.max(0, U.uBlood.value[k] - raw / 60); // wears off in a minute
+  if (sync.on) sync.tick({ hidden: mode === 'menu', head: headW, headQ: headQW, hands: hand.map(H => ({ palm: H.palm, q: handQuat(H.fwd, H.up, H.sent ??= new THREE.Quaternion()), curl: H.curl })), gun: items.gun.body.isFixed() ? null : items.gun });
+  items.guests = players.update(raw, sync, net.roster, nameOf, avatar.refl.root.visible);
   world.computer.update(raw); items.update(raw, headW);
   renderer.render(scene, camera);
 }
@@ -237,16 +269,16 @@ const rigInv = p => p.clone().sub(rig.position).applyQuaternion(rigQ.clone().inv
 
 /* ---------- shell ---------- */
 function setMode(m) {
-  items.reset(); hand.forEach(H => { H.grip = false; H.near = null; });
+  items.reset(sync.on); if (m === 'menu') physics.torso.setTranslation({ x: 0, y: -50, z: 0 }, true); hand.forEach(H => { H.grip = false; H.near = null; });
   sun.position.set(.4, .8, m === 'menu' ? .55 : .35);
   mode = m; document.body.dataset.mode = m; camera.fov = 60; camera.updateProjectionMatrix();
-  if (m !== 'vr') { headL.set(0, 1.6, 0); rigYaw = m === 'menu' ? Math.PI : 0; rigQ.setFromAxisAngle(Y, rigYaw); look.yaw = look.pitch = 0; loco.pos.set(m === 'menu' ? -1.7 : 0, BODY_H - 1.6, 0); readDesktop(.001, m === 'menu'); loco.reset(headL, handsL, toWorld); camera.position.set(0, .9, 1.8); }
+  if (m !== 'vr') { headL.set(0, 1.6, 0); rigYaw = m === 'menu' ? Math.PI : 0; rigQ.setFromAxisAngle(Y, rigYaw); look.yaw = look.pitch = 0; loco.pos.set(m === 'menu' ? -1.7 : spot()[0], BODY_H - 1.6, m === 'menu' ? 0 : spot()[1]); readDesktop(.001, m === 'menu'); loco.reset(headL, handsL, toWorld); camera.position.set(0, .9, 1.8); }
 }
 $('vr').onclick = enterVR;
 $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); };
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
-  if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
+  if (e.target instanceof HTMLInputElement) return; if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
   if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-7]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
@@ -262,5 +294,5 @@ checkVR(); navigator.xr?.addEventListener?.('devicechange', checkVR);
 setMode('menu'); renderer.setAnimationLoop(frame); document.body.classList.add('ready');
 
 // test hooks: step the game by hand and look at it from anywhere
-window.game = { THREE, loco, physics, items, grab, fire, deskGrab, deskClick, avatar, world, renderer, scene, camera, hand, keys, look, U, setMode, setColour, setRGB, enterVR, turn, headL, handsL, toWorld, get mode() { return mode; }, set manual(v) { manual = v; }, tick, headW,
+window.game = { net, sync, players, THREE, loco, physics, items, grab, fire, deskGrab, deskClick, avatar, world, renderer, scene, camera, hand, keys, look, U, setMode, setColour, setRGB, enterVR, turn, headL, handsL, toWorld, get mode() { return mode; }, set manual(v) { manual = v; }, tick, headW,
   shot(p, t, fov = 40) { rig.position.set(0, 0, 0); rig.quaternion.identity(); camera.fov = fov; camera.updateProjectionMatrix(); camera.position.set(...p); camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(camera.position, new V3(...t), Y)); renderer.render(scene, camera); } };

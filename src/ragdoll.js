@@ -11,7 +11,7 @@ export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appea
     const u = looks('#fff', '#fff', '#fff'), gaze = { uGaze: { value: new THREE.Vector2(.18, .22) } }, skel = avatar.makeSkeleton(), coat = injury.coat(), wear = { ...flesh, body: coat.geos[0], head: coat.geos[1] }, real = avatar.instance(null, skel, u, gaze, true, wear), mirror = avatar.instance(stencil, skel, u, gaze, true, wear);
     real.root.visible = mirror.root.visible = false; scene.add(real.root); refl.add(mirror.root); const s = { u, skel, real, mirror, coat, cuts: 0, doll: null }; pool.push(s); return s;
   };
-  for (let i = 0; i < 4; i++) slot(); let next = Math.floor(Math.random() * palette.length);
+  for (let i = 0; i < 4; i++) slot();
   // where a point of the rest pose has gone, carried by part i (or by the lower half of a broken one)
   const lows = {}, carry = (p, q, i, x, out) => out.copy(x).sub(DOLL.parts[i].c).applyQuaternion(q).add(p.pos), at = (P, i, x, out) => carry(P[i], qs[i], i, x, out), low = (P, i, x, out) => lows[i] ? carry(lows[i].p, lows[i].q, i, x, out) : at(P, i, x, out), lq = i => lows[i]?.q ?? qs[i];
   const jq = new Q();
@@ -47,7 +47,7 @@ export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appea
       const dolls = physics.props.filter(p => p.doll?.parts[0] === p).map(p => p.doll); for (const s of pool) if (s.doll && !dolls.includes(s.doll)) { s.doll = null; s.real.root.visible = s.mirror.root.visible = false; }
       for (const d of dolls) {
         let s = pool.find(x => x.doll === d);
-        if (!s) { s = pool.find(x => !x.doll) ?? slot(); s.doll = d; const c = palette[next++ % palette.length]; d.fur = c[1]; injury.clear(s); s.u.uFur.value.set(c[1]); s.u.uTip.value.set(c[2]); s.u.uSkin.value.set(c[3]); s.real.root.visible = s.mirror.root.visible = true; }
+        if (!s) { s = pool.find(x => !x.doll) ?? slot(); s.doll = d; d.shown = true; const c = palette[d.look % palette.length]; d.fur = c[1]; injury.clear(s); s.u.uFur.value.set(c[1]); s.u.uTip.value.set(c[2]); s.u.uSkin.value.set(c[3]); s.real.root.visible = s.mirror.root.visible = true; }
         const a = Math.min(1, (physics.time - d.parts[0].born) / appear); s.u.uScan.value = a;
         pose(s, d.parts, d.low, d); const loose = d.jaw.state !== 'in'; s.u.uRip.value.w = loose ? 1 : 0; s.u.uJaw.value.set(d.jaw.front, d.jaw.way); s.u.uBroke.value.set(...[2, 3, 5, 6].map(i => d.low[i] ? 1 : 0));
         for (const x of [s.real, s.mirror]) { x.wounds[7].visible = loose; for (const e of x.head.children) e.visible = a > .85; }

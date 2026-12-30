@@ -1,5 +1,5 @@
 // Every sound is a recording: tools/sounds.py packs them into one file, cut up here by assets/sounds.json.
-const V = '?v=18', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
+const V = '?v=19', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
 let ac, master, bank, table, playing = []; const last = {}, R = Math.random;
 export function unlockAudio() {
   if (ac) { ac.resume(); return; }
@@ -17,6 +17,8 @@ function play(set, vol, { pan = 0, rate = 1, at = 0, cut = 0 } = {}) {
 const ready = {}, spaced = (k, gap) => { const t = ac?.currentTime ?? 0; if (t < (ready[k] ?? 0)) return false; ready[k] = t + gap; return true; };
 
 export function tap(hand, power, what) { const pan = hand === 0 ? .55 : hand === 1 ? -.55 : 0, v = .2 + power * .8; if (what === 'wood') play('board', v, { pan }); else { play('grass', v * .40, { pan }); play('pat', v * .42, { pan, rate: .9 }); } }
+// another player's hand, further off
+export function tapAt(v, pan, what) { if (v < .03) return; if (what === 'wood') play('board', v, { pan }); else { play('grass', v * .40, { pan }); play('pat', v * .42, { pan, rate: .9 }); } }
 export function land(power) { play('grass', .3 + power * .6, { rate: .8 }); play('body', .2 + power * .8, { rate: .85 }); }
 export function key(what) { what === 'channel' ? play('toggle', .45) : what === 'preset' ? play('done', .4) : play('key', .6); }
 export function thud(kind, power, pan) {

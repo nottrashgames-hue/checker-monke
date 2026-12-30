@@ -6,7 +6,7 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=18`).then(r => r.json()), fetch(`assets/${name}.bin?v=18`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=19`).then(r => r.json()), fetch(`assets/${name}.bin?v=19`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -147,14 +147,13 @@ export async function createAvatar(U, reflStencil) {
       const to = i < 2 ? n : n.clone().multiplyScalar(.75).addScaledVector(u, -.75);
       return { a, b, tip: c.sub(b), axis: dir.clone().cross(to).normalize() };
     }),
-    tw: 0, curl: [.2, .2, .2],
   }));
   const pivots = [NECK, BELLY];
   for (const a of arms) { a.restInv = new M4().makeBasis(a.F, a.U, a.N).transpose(); pivots.push(a.S, a.E, a.E.clone().lerp(a.W, 1 / 3), a.E.clone().lerp(a.W, 2 / 3), a.W); for (const g of a.dig) pivots.push(g.a, g.b); pivots.push(a.E, a.W, a.W); }
   pivots.push(new V3(), NECK); for (const a of arms) pivots.push(a.S.clone().lerp(a.E, .5)); // 30 head, 31 half-way up the neck, 32 and 33 the lower half of a broken upper arm
   for (let i = 0; i < 2; i++) pivots.push(NECK, BELLY, new V3(), NECK); pivots.push(new V3(0, -.065, .012)); // 34-37 the right half of a body torn down the middle (torso, belly, head, neck), 38-41 the left, 42 a loose jaw
   const makeSkeleton = () => new THREE.Skeleton(pivots.map(() => new THREE.Bone()), pivots.map(p => new M4().makeTranslation(-p.x, -p.y, -p.z)));
-  const skeleton = makeSkeleton(), bones = skeleton.bones;
+  const skeleton = makeSkeleton();
 
   function instance(stencil, skel = skeleton, u = U, gaze = gazeU, low = false, doll = null) {
     const root = new THREE.Group(), hg = new THREE.Group(); hg.matrixAutoUpdate = false;
@@ -173,7 +172,10 @@ export async function createAvatar(U, reflStencil) {
   const real = instance(null), refl = instance(reflStencil);
   refl.root.matrixAutoUpdate = false;
 
-  /* ---- posing ---- */
+  /* ---- posing ----
+     One of these per ape that moves by its head and hands: you, and every other player. `faces` are the instances it moves */
+  function poser(skeleton, gazeU, faces) {
+  const bones = skeleton.bones, own = arms.map(() => ({ tw: 0, curl: [.2, .2, .2] }));
   const mid = new V3(), tq = new Q(), t1 = new V3(), t2 = new V3(), t3 = new V3(), q1 = new Q(), q2 = new Q(), m1 = new M4(), m2 = new M4(), one = new V3(1, 1, 1);
   const inv = new Q(), sway = new V3(), swayV = new V3(); let yaw = 0, gz = 0, first = true, T = 0;
   const gazeT = new THREE.Vector2(), shadow = Array.from({ length: 10 }, () => new THREE.Vector4(0, -9, 0, .1));
@@ -183,8 +185,7 @@ export async function createAvatar(U, reflStencil) {
     if (d && Math.abs(s - 1) > 1e-3) { const k = s - 1; m2.set(1 + k * d.x * d.x, k * d.x * d.y, k * d.x * d.z, 0, k * d.x * d.y, 1 + k * d.y * d.y, k * d.y * d.z, 0, k * d.x * d.z, k * d.y * d.z, 1 + k * d.z * d.z, 0, 0, 0, 0, 1); m.multiply(m2); }
   };
 
-  return {
-    real, refl, shadow, rig, arms, skeleton, tips, instance, makeSkeleton, low: [body.low, head.low], skins: [body.g, head.g], eye: head.meta.eye,
+  return { tips, shadow,
     /* hands[side] = { palm, fwd, up, curl:[index,outer finger,thumb] } in world space, side 0 = right */
     update(dt, headPos, headQuat, hands, vel) {
       T += dt;
@@ -229,15 +230,15 @@ export async function createAvatar(U, reflStencil) {
         // spread the wrist's roll down the forearm
         q1.copy(Df).invert().multiply(Dh); const tw = 2 * Math.atan2(q1.x * a.d.x + q1.y * a.d.y + q1.z * a.d.z, q1.w);
         // stay on the same side while the wrist rolls past half a turn, so the forearm never flips
-        let twist = tw + Math.round((a.tw - tw) / (2 * Math.PI)) * 2 * Math.PI; if (Math.abs(twist) > 3.6) twist -= Math.sign(twist) * 2 * Math.PI;
-        a.tw = twist;
+        let twist = tw + Math.round((own[ai].tw - tw) / (2 * Math.PI)) * 2 * Math.PI; if (Math.abs(twist) > 3.6) twist -= Math.sign(twist) * 2 * Math.PI;
+        own[ai].tw = twist;
         setBone(b, S, Du, a.d, st); setBone(b + 1, E, Df, a.d, st); setBone(b + 11, E, q2.copy(Du).slerp(Df, .5), a.d, st);
         for (const i of [1, 2]) setBone(b + 1 + i, t3.copy(E).lerp(W, i / 3), q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, twist * i / 3)), a.d, st);
         q2.copy(Df).multiply(q1.setFromAxisAngle(a.d, twist)); setBone(b + 12, W, q2, a.d, st); setBone(b + 13, W, q2.slerp(Dh, .5));
         setBone(b + 4, W, Dh);
         a.dig.forEach((g, i) => {
-          a.curl[i] += (H.curl[i] - a.curl[i]) * (1 - Math.exp(-22 * dt));
-          const cu = a.curl[i], A = g.a.clone().sub(a.W).applyQuaternion(Dh).add(W);
+          own[ai].curl[i] += (H.curl[i] - own[ai].curl[i]) * (1 - Math.exp(-22 * dt));
+          const cu = own[ai].curl[i], A = g.a.clone().sub(a.W).applyQuaternion(Dh).add(W);
           const D1 = Dh.clone().multiply(q1.setFromAxisAngle(g.axis, cu * (i < 2 ? 1.45 : .85)));
           const B = g.b.clone().sub(g.a).applyQuaternion(D1).add(A);
           setBone(b + 5 + i * 2, A, D1);
@@ -253,9 +254,14 @@ export async function createAvatar(U, reflStencil) {
       // little glances
       gz -= dt; if (gz < 0) { gz = .7 + Math.random() * 2; gazeT.set((Math.random() - .5) * .3, (Math.random() - .5) * .16); }
       gazeU.uGaze.value.lerp(gazeT, 1 - Math.exp(-18 * dt));
-      for (const I of [real, refl]) {
+      for (const I of faces) {
         I.head.matrix.compose(headPos, headQuat, one); I.head.matrixWorldNeedsUpdate = true;
       }
     },
+  };
+  }
+  const mine = poser(skeleton, gazeU, [real, refl]);
+  return {
+    real, refl, shadow: mine.shadow, tips: mine.tips, update: mine.update, rig, arms, skeleton, poser, instance, makeSkeleton, low: [body.low, head.low], skins: [body.g, head.g], eye: head.meta.eye,
   };
 }
