@@ -12,9 +12,12 @@ A WebXR ape game with arm-swing locomotion on an endless light/dark green checke
 | Push a held thing into the ground | Lifts you up |
 | Spawn gun: trigger | Spawn what is selected |
 | Spawn gun: B (right hand) or Y (left hand) | Open or close the menu; pick with the stick or poke it with your other hand |
+| Shotgun: trigger | Fires one shell. It never runs out |
+| Shotgun: other hand on the fore-end, pull back and push forward | Loads the next shot. It will not fire until you do |
+| Hit, push or grip another player | Punches, shoves, or takes hold of them so you can drag them about |
 | Trigger / grip / thumb | Curl fingers |
 
-Desktop: WASD, Shift to run, Space to jump, V for view, E to grab, G for the spawn gun (B menu, 1-7 pick), click to spawn or throw. Click the computer's keys to use it.
+Desktop: WASD, Shift to run, Space to jump, V for view, E to grab, G for the spawn gun (B menu, 1-8 pick), click to punch, shoot, spawn or throw, R to pump the shotgun. Click the computer's keys to use it.
 
 The mirror and the computer stay in one spot, right in front of where you start.
 
@@ -22,14 +25,16 @@ The mirror and the computer stay in one spot, right in front of where you start.
 Press **Play together** on the menu page, or **PLAY** on the computer in the game (poke it, no need to take the headset off).
 - **Host private** gives you a six-number code to share. **Host public** also puts your lobby on the list everyone sees. Up to 8 players.
 - Everyone sees the same props, ragdolls and NPCs. You can hand things over, or take them out of someone's hands; one player holds a thing at a time.
+- Players are solid. You can punch, shove, grab and drag each other, and thrown things hurt. A good punch makes someone let go.
+- Shots leave wounds and blood on players, NPCs and ragdolls. Enough damage puts a player down for three seconds and leaves their body behind; then they start again, whole. You mend by yourself when nobody has hurt you for a while.
 - If the host leaves, the longest-standing player takes over and the code stays the same.
 - Names are picked from a list, so there is no free text. Players connect directly to the host, which means the host and guest can see each other's IP address.
 
-How it works: `src/signal.js` finds players over free public MQTT brokers (inside a lobby everything is encrypted with the code), `src/net.js` connects them with WebRTC, and `src/sync.js` keeps their worlds the same. There is no game server and no TURN relay, so a few strict networks cannot connect.
+How it works: `src/signal.js` finds players over free public MQTT brokers (inside a lobby everything is encrypted with the code), `src/net.js` connects them with WebRTC, and `src/sync.js` keeps their worlds the same. What players do to each other is in `src/fight.js`: whoever is hit works out their own damage. There is no game server and no TURN relay, so a few strict networks cannot connect.
 
 ## Develop
 - `python -m http.server 8123`, then open http://localhost:8123. There is no build step.
-- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/bodies.test.mjs` the NPCs, broken bones, the jaw, and that nothing ever comes off (run `npm install` first).
+- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/fight.test.mjs` the shotgun and what players do to each other, and `node tests/bodies.test.mjs` the NPCs, broken bones, the jaw, and that nothing ever comes off (run `npm install` first).
 - `python3 tools/sounds.py <folder>` re-cuts the sounds from the packs listed in THIRD_PARTY.md.
 - `npm run sculpt` re-bakes the ape and the spawn gun in `assets/` from `tools/sculpt.mjs`.
 

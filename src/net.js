@@ -1,7 +1,7 @@
 // Lobbies of up to eight. Everyone has one direct WebRTC line to the host, who passes things on. If the host goes, the player
 // who has been there longest takes over under the same code and the others come back to them.
 import { Hub, openRoom, board, token } from './signal.js';
-export const MAX_PLAYERS = 8, VERSION = 1;
+export const MAX_PLAYERS = 8, VERSION = 2;
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }], PING = 2000, LOST = 9000, CALL = 5000, STALE = 14000;
 const wait = ms => new Promise(r => setTimeout(r, ms)), isCode = c => typeof c === 'string' && /^\d{6}$/.test(c), int = (x, a, b) => Number.isInteger(x) && x >= a && x <= b;
 const newCode = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0');

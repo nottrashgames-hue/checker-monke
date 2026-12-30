@@ -1,5 +1,5 @@
 // Every sound is a recording: tools/sounds.py packs them into one file, cut up here by assets/sounds.json.
-const V = '?v=19', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
+const V = '?v=20', raw = Promise.all([fetch('assets/sounds.json' + V).then(r => r.json()), fetch('assets/sounds.mp3' + V).then(r => r.arrayBuffer())]); raw.catch(() => {});
 let ac, master, bank, table, playing = []; const last = {}, R = Math.random;
 export function unlockAudio() {
   if (ac) { ac.resume(); return; }
@@ -31,6 +31,17 @@ export function gore(what, v, pan) {
   if (what === 'break') { play('bone', v * 1.5, { pan, rate: .92 }); play('bone', v * .8, { pan, at: .035, rate: 1.2 }); play('tear', v * .7, { pan, at: .05 }); play('splat', v * .8, { pan, at: .10 }); }
   else if (what === 'jawbreak') { play('bone', v * 1.4, { pan, rate: 1.12 }); play('bone', v * .7, { pan, at: .06, rate: 1.3 }); play('tear', v * .6, { pan, at: .04, rate: 1.1 }); }
 }
+// The blast is the one sound made on the spot: a crack, a roar that closes up as it fades and a thump, over a recorded smash
+let hiss; export function bang(v, pan) {
+  if (!ac || v < .02) return; const t = ac.currentTime + .001, out = ac.createStereoPanner(); out.pan.value = Math.max(-1, Math.min(1, pan * .6)); out.connect(master); if (!hiss) { hiss = ac.createBuffer(1, ac.sampleRate * 1.2, ac.sampleRate); const d = hiss.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = R() * 2 - 1; }
+  const noise = (type, f0, f1, len, g) => { const s = ac.createBufferSource(), f = ac.createBiquadFilter(), a = ac.createGain(); s.buffer = hiss; f.type = type; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + len); a.gain.setValueAtTime(g * v, t); a.gain.exponentialRampToValueAtTime(.0005, t + len); s.connect(f).connect(a).connect(out); s.start(t, R() * .1, len); return s; };
+  noise('highpass', 2600, 1200, .05, .9); noise('lowpass', 5200, 240, .34, 1.5); noise('lowpass', 900, 90, .95, .55).onended = () => out.disconnect();
+  const o = ac.createOscillator(), a = ac.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(34, t + .20); a.gain.setValueAtTime(1.3 * v, t); a.gain.exponentialRampToValueAtTime(.001, t + .26); o.connect(a).connect(out); o.start(t); o.stop(t + .28); play('smash', v * .7, { pan, rate: .55, cut: 1400 });
+}
+export function rack(home, v, pan) { play('metal', v * .55, { pan, rate: home ? 1.25 : .85 }); play('toggle', v * .7, { pan, rate: home ? .8 : .6 }); play('stick', v * .45, { pan, at: .02, rate: home ? 1.3 : 1 }); }
+export function click() { play('toggle', .5, { rate: 1.5 }); } export function shell(v, pan) { play('metal', v * .16, { pan, rate: 2.1 }); }
+export function flesh(v, pan) { play('splat', v * 1.1, { pan }); play('squelch', v * .8, { pan, at: .03, rate: .9 }); play('body', v * .9, { pan, rate: .8 }); play('bone', v * .6, { pan, at: .02 }); }
+export function slap(v, pan) { play('pat', v, { pan, rate: 1.5 }); }
 // a blow landing on a body
 export function hurt(v, pan) { if (v < .03) return; play('body', .15 + v * .9, { pan, rate: .95 }); if (v > .25) play('pat', v * .7, { pan, rate: .75 }); if (v > .45) play('squelch', v * .35, { pan, at: .02, rate: .9 }); }
 export function step(v, pan) { if (v > .03) play('pat', v * .30, { pan, rate: .95 }); }

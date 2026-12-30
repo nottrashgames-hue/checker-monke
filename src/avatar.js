@@ -6,7 +6,7 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=19`).then(r => r.json()), fetch(`assets/${name}.bin?v=19`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=20`).then(r => r.json()), fetch(`assets/${name}.bin?v=20`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -57,9 +57,9 @@ export function furMaterial(head, U, stencil, scan, torn) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
       vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal; vHurt=hurt; ${torn ? 'transformed = lips(peel(transformed, cut), flank, piece, 0.); transformed += normal*hurt.y*hurt.y*.0045*smoothstep(.0,.03,cut.x<-.5 ? 1. : cut.w); // a bad bruise swells' : ''}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; varying vec4 vHurt; ${torn ? torn.glsl + ' varying vec3 vLook; uniform vec4 uCutA[6], uCutB[6]; uniform vec2 uSock;' : ''} uniform vec2 uBlood;
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; varying vec4 vHurt; ${torn ? torn.glsl + ' varying vec3 vLook; uniform vec2 uSock;' : ''} uniform vec2 uBlood;
       uniform sampler2D uFurTex, uNoise; uniform float uScan; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
-      float gFuzz, gGore, f0; bool inside = false;`)
+      uniform vec4 uCutA[12], uCutB[12]; float gFuzz, gGore, f0; bool inside = false;`)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + (torn ? 'if (!gl_FrontFacing && !inside) normal = -normal;' : ''))
       .replace('#include <color_fragment>', `
       vec3 w = abs(vFn); w = w*w*w; w /= w.x+w.y+w.z;
@@ -75,14 +75,16 @@ export function furMaterial(head, U, stencil, scan, torn) {
       ${torn ? `{ // bruises: yellow at the edge, purple, then nearly black; grazes are raw and streaky
         float mt = texture2D(uNoise, vFp.xy*13.+vFp.zz*9.).r, b = vHurt.y*(.55+.55*fb+.35*mt) + (f-.5)*.10*step(.02,vHurt.y); vec3 bc = mix(vec3(.24,.19,.045), vec3(.17,.022,.10), smoothstep(.16,.46,b)); bc = mix(bc, vec3(.040,.008,.045), smoothstep(.55,1.,b)); c = mix(c, bc*(.65+.7*f), smoothstep(.06,.40,b)*.86);
         float gz = smoothstep(.46,.60, vHurt.z + (f-.5)*.75 + (fk-.5)*.4) * step(.03,vHurt.z); c = mix(c, vec3(.36,.035,.030)*(.6+.8*fk), gz*.88); gore = gz*.45;
-        // cuts and the holes bones come through: dark and deep in the middle, pink lips
-        for (int k=0;k<6;k++) { vec4 A = uCutA[k], B = uCutB[k]; if (A.w <= 0.) continue; vec3 q = vRest - A.xyz; float s = dot(q,B.xyz)/A.w; if (abs(s) > 1.) continue; float e = length(q - B.xyz*s*A.w) / (B.w*(1.-s*s*.96)*(.86+.28*fk) + 1e-5);
-          c = mix(c, vec3(.50,.17,.13), smoothstep(1.75,1.35,e)*.85); float in1 = smoothstep(1.12,.94,e); c = mix(c, mix(vec3(.030,.000,.001), mix(vec3(.30,.012,.012), vec3(.46,.20,.07), smoothstep(.72,.86,e)*step(.5,fk)), smoothstep(.10,.85,e)), in1); gore = max(gore, in1); }
         ${head ? `if (vRest.z < .0) { float sk0 = length(vec2(abs(vRest.x),vRest.y) - vec2(.0480,.016)), out0 = uSock[vRest.x > 0. ? 0 : 1]; if (out0 > .5) { float e = sk0 + (fk-.5)*.007; c = mix(c, vec3(.20,.006,.008), smoothstep(.040,.028,e)); gore = max(gore, smoothstep(.040,.030,e));
           if (e < .0265) { // a solid cup of raw flesh: where this line of sight meets the back of the socket
             vec3 rd = normalize(vLook), o = vec3((abs(vRest.x)-.0480)/.0285, (vRest.y-.016)/.0285, .10); rd.x *= sign(vRest.x); vec3 k = vec3(1./.0285, 1./.0285, 1./.030); vec3 d3 = rd*k; float A3 = dot(d3,d3), B3 = dot(o,d3), C3 = dot(o,o)-1., t3 = (-B3 + sqrt(max(0.,B3*B3-A3*C3)))/A3; vec3 h = o + d3*t3; float nz = clamp(h.z,0.,1.), ra = length(h.xy), an = atan(h.y,h.x);
             float m1 = texture2D(uNoise, h.xy*.55+h.z*.3).r, m2 = texture2D(uNoise, vec2(an*.6, ra*.35)).r; vec3 cup = mix(vec3(.42,.040,.036), vec3(.15,.006,.010), nz) * (.55+.95*m1); cup = mix(cup, vec3(.60,.30,.22), smoothstep(.60,.72,m2)*(1.-nz)*.6); cup = mix(cup, vec3(.42,.20,.14)*(.6+.7*m1), smoothstep(.30,.20,length(h.xy-vec2(.10,-.06)))*.85); cup *= mix(1., .45, nz);
             vec3 cn = -normalize(h), sn3 = normalize(vec3(.3,.75,-.6)); cup += .5*pow(max(dot(reflect(rd,normalize(cn+(m1-.5)*.7)), sn3),0.), 26.); cupC = cup; cupM = smoothstep(.0265,.0250,e); } } }` : ''} }` : ''}
+      {
+        // cuts and the holes bones come through: dark and deep in the middle, pink lips
+        for (int k=0;k<12;k++) { vec4 A = uCutA[k], B = uCutB[k]; if (A.w <= 0.) continue; vec3 q = vRest - A.xyz; float s = dot(q,B.xyz)/A.w; if (abs(s) > 1.) continue; float e = length(q - B.xyz*s*A.w) / (B.w*(1.-s*s*.96)*(.86+.28*fk) + 1e-5);
+          c = mix(c, vec3(.50,.17,.13), smoothstep(1.75,1.35,e)*.85); float in1 = smoothstep(1.12,.94,e); c = mix(c, mix(vec3(.030,.000,.001), mix(vec3(.30,.012,.012), vec3(.46,.20,.07), smoothstep(.72,.86,e)*step(.5,fk)), smoothstep(.10,.85,e)), in1); gore = max(gore, in1); }
+      }
       ${torn ? `{ float fleck = texture2D(uNoise, vFp.xy*7.+vFp.z*5.).r, soaked = 0.;
         for (int j=0;j<7;j++) { vec4 T = uTorn[j]; if (T.x <= 0. || (j > 0 && (vRest.x > 0.) != (j < 4))) continue; vec3 q = vRest - ${head ? 'jB' : 'jA'}[j]; ${head ? 'if (j > 0) break;' : ''} float R = jR[j].${head ? 'y' : 'x'}, d = max(abs(dot(q, jN[j])), length(q) - R), soak = T.z;
           float wide = T.x*.045 + soak*.060; gore = max(gore, 1.-smoothstep(wide*.55, wide+.004, d + (blot-.5)*(.03+.07*soak) + (f-.5)*.022));

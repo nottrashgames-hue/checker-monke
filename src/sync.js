@@ -5,6 +5,10 @@ import { KINDS } from './physics.js';
 export const RATE = 25, DELAY = 100, AWAY = 2500; // packets a second, how far in the past others are shown (ms), and when someone counts as gone quiet
 const FULL = 48, FAR = 5000, LIMBS = [2, 3, 5, 6], NONE = { pos: new V3(), q: new Q() }, root = p => p.doll ? p.doll.parts[0] : p, int = (x, a, b) => Number.isInteger(x) && x >= a && x <= b, num = (x, m) => typeof x === 'number' && Math.abs(x) <= m;
 
+/* ---- shots as text: [part, where in the rest pose, which way it flew] ---- */
+export const packHits = L => L.slice(0, 12).map(h => [h.no, ...h.rest.toArray().map(x => +x.toFixed(4)), ...h.dir.toArray().map(x => +x.toFixed(2))]);
+export const goodHits = L => { if (!Array.isArray(L) || !L.length || L.length > 12) return null; const out = []; for (const h of L) { if (!Array.isArray(h) || h.length !== 7 || !int(h[0], 0, 7) || !h.every(x => num(x, 8))) return null; const dir = new V3(...h.slice(4)); if (dir.lengthSq() < .1) return null; out.push({ no: h[0], rest: new V3(...h.slice(1, 4)), dir: dir.normalize() }); } return out; };
+
 /* ---- packing ---- */
 export class Writer {
   constructor(n = 2048) { this.v = new DataView(new ArrayBuffer(n)); this.at = 0; }
@@ -36,6 +40,7 @@ export class Sync {
     physics.onGone = say(p => { const n = root(p).net; if (!n) return; this.forget(n); this.tell(physics.smashing ? { e: 'smash', i: n.id, x: this.pose(p), v: p.vel.toArray().map(x => +x.toFixed(2)) } : { e: 'gone', i: n.id }); });
     physics.onWound = say((what, doll, j) => { const n = doll.parts[0].net; if (n) this.tell({ e: what, i: n.id, ...(what === 'break' ? { l: j.limb, o: j.out.toArray() } : { w: j.way }) }); });
     physics.onBruise = (p, at, power) => { const n = root(p).net, h = [p.no, ...at.clone().sub(p.pos).applyQuaternion(p.q.clone().invert()).toArray().map(x => +x.toFixed(3)), +power.toFixed(2)], log = p.doll.log ??= []; if (log.length > 30) log.shift(); log.push(h); if (this.on && !this.mute && n) this.tell({ e: 'hurt', i: n.id, h }); };
+    physics.onRack = (p, home) => { this.onRack?.(p, home); const n = p.net; if (this.on && !this.mute && n) this.tell({ e: 'rack', i: n.id, h: home ? 1 : 0 }); };
     physics.onClaim = (p, soft) => this.claim(p, soft); physics.onDrive = dt => this.drive(dt);
   }
   quietly(f) { const was = this.mute; this.mute = true; try { return f(); } finally { this.mute = was; } }
@@ -50,7 +55,7 @@ export class Sync {
   away(g) { return this.now() - g.seen > AWAY; }
 
   /* ---- who owns what ---- */
-  enlist(p, id = (this.me * 65536 + (this.count = this.count + 1 & 65535)) >>> 0, owner = this.me, epoch = 0) { const n = { id, p: root(p), owner, epoch, track: new Track(), at: 0, rest: 0, up: false }; n.p.net = n; this.things.set(id, n); return n; }
+  enlist(p, id = (this.me * 65536 + (this.count = this.count + 1 & 65535)) >>> 0, owner = this.me, epoch = 0) { const n = { id, p: root(p), owner, epoch, track: new Track(), at: -1e9, rest: 0, up: false }; n.p.net = n; this.things.set(id, n); return n; }
   forget(n) { this.things.delete(n.id); this.dead.add(n.id); if (this.dead.size > 3000) this.dead.delete(this.dead.values().next().value); n.p.net = undefined; }
   take(n) { n.track = new Track(); this.physics.setRemote(n.p, false); this.physics.adopt(n.p, n.up); }
   claim(p, soft) { const n = root(p).net; if (!this.on || !n || n.owner === this.me || soft && this.now() - n.at < 400) return; n.owner = this.me; n.epoch++; n.at = this.now(); n.rest = 0; this.take(n); this.tell({ e: 'own', i: n.id, n: n.epoch }); }
@@ -60,7 +65,7 @@ export class Sync {
 
   /* ---- things as text, for events ---- */
   pose(p) { return [...p.pos.toArray(), ...p.q.toArray()].map(x => +x.toFixed(4)); }
-  describe(p) { p = root(p); const n = p.net, d = p.doll; return { e: 'spawn', i: n.id, k: d?.brain ? (d.brain.mode === 'wander' ? 'wanderer' : 'stander') : p.kind, o: n.owner, n: n.epoch, x: d ? d.parts.map(x => this.pose(x)) : [this.pose(p)], ...(d && { l: d.look, u: d.brain?.life > .5 ? 1 : 0, b: d.breaks.map(b => [b.limb, ...b.out.toArray()]), j: d.jaw.state === 'in' ? 0 : d.jaw.way, h: d.log ?? [] }) }; }
+  describe(p) { p = root(p); const n = p.net, d = p.doll; return { e: 'spawn', i: n.id, k: d?.brain ? (d.brain.mode === 'wander' ? 'wanderer' : 'stander') : p.kind, o: n.owner, n: n.epoch, x: d ? d.parts.map(x => this.pose(x)) : [this.pose(p)], ...(d && { l: d.look, u: d.brain?.life > .5 ? 1 : 0, b: d.breaks.map(b => [b.limb, ...b.out.toArray()]), j: d.jaw.state === 'in' ? 0 : d.jaw.way, z: d.brain?.out ? 1 : 0, ...(d.tint && { c: d.tint }), h: d.log ?? [] }) }; }
   goodPose(x) { return Array.isArray(x) && x.length === 7 && x.every(v => num(v, FAR)) && Math.hypot(...x.slice(3)) > .5; }
   place(p, x) { p.pos.set(...x.slice(0, 3)); p.q.set(...x.slice(3)).normalize(); p.body.setTranslation(p.pos, true); p.body.setRotation(p.q, true); this.physics.refresh(p); }
 
@@ -69,9 +74,9 @@ export class Sync {
     this.quietly(() => {
       if (m.e === 'spawn') {
         if (n || !int(m.i, 0, 2 ** 32 - 1) || this.dead.has(m.i) || this.things.size >= FULL || !Object.hasOwn(KINDS, m.k) || m.k === 'gun' || !int(m.o, 0, 65535) || !int(m.n, 0, 65535) || !Array.isArray(m.x) || !m.x.every(x => this.goodPose(x))) return;
-        const doll = m.k === 'doll' || !!KINDS[m.k].brain; if (m.x.length < (doll ? 8 : 1) || m.x.length > 12) return; const p = P.spawn(m.k, new V3(...m.x[0].slice(0, 3)), new Q(...m.x[0].slice(3)).normalize(), { theirs: true }), N = this.enlist(p, m.i, m.o, m.n);
-        if (doll) { const d = p.doll; d.look = int(m.l, 0, 1e9) ? m.l : 0; N.up = !!m.u; d.parts.forEach((x, i) => this.place(x, m.x[i])); if (Array.isArray(m.b)) for (const b of m.b.slice(0, 4)) { const o = Array.isArray(b) && vec(b.slice(1)); if (o && LIMBS.includes(b[0])) P.crack(d.parts[b[0]], o.applyQuaternion(d.parts[b[0]].q)); } d.parts.slice(8).forEach((x, i) => m.x[8 + i] && this.place(x, m.x[8 + i])); if (m.j) this.jaw(d, m.j); N.log = Array.isArray(m.h) ? m.h.slice(0, 30) : []; } else this.place(p, m.x[0]);
-        P.setRemote(p, m.o !== this.me); if (m.f) this.onArrive?.(p, from); return;
+        const doll = m.k === 'doll' || !!KINDS[m.k].brain; if (m.x.length < (doll ? 8 : 1) || m.x.length > 12) return; const p = P.spawn(m.k, new V3(...m.x[0].slice(0, 3)), new Q(...m.x[0].slice(3)).normalize(), { theirs: true, tint: Array.isArray(m.c) && m.c.length === 3 && m.c.every(c => typeof c === 'string' && /^#[0-9a-f]{6}$/.test(c)) ? m.c : null }), N = this.enlist(p, m.i, m.o, m.n);
+        if (doll) { const d = p.doll; d.look = int(m.l, 0, 1e9) ? m.l : 0; N.up = !!m.u; if (m.z && d.brain) d.brain.out = true; d.parts.forEach((x, i) => this.place(x, m.x[i])); if (Array.isArray(m.b)) for (const b of m.b.slice(0, 4)) { const o = Array.isArray(b) && vec(b.slice(1)); if (o && LIMBS.includes(b[0])) P.crack(d.parts[b[0]], o.applyQuaternion(d.parts[b[0]].q)); } d.parts.slice(8).forEach((x, i) => m.x[8 + i] && this.place(x, m.x[8 + i])); if (m.j) this.jaw(d, m.j); N.log = Array.isArray(m.h) ? m.h.slice(0, 42) : []; } else this.place(p, m.x[0]);
+        P.setRemote(p, m.o !== this.me); if (p.doll?.tint) p.doll.parts.forEach(x => x.born -= 9); /* a body that dropped, not something made */ else if (m.f) this.onArrive?.(p, from); return;
       }
       if (!n) return;
       if (m.e === 'own') { if (int(m.n, 0, 65535) && this.beats(n, from, m.n)) this.yield(n, from, m.n); }
@@ -80,11 +85,16 @@ export class Sync {
       else if (m.e === 'break') { const p = part(m.l), o = vec(m.o); if (p && o && LIMBS.includes(m.l)) P.crack(p, o.applyQuaternion(p.q)); }
       else if (m.e === 'jawbreak') { if (n.p.doll) this.jaw(n.p.doll, m.w); }
       else if (m.e === 'hurt') this.bruise(n, m.h);
+      else if (m.e === 'shot') { const h = goodHits(m.h); if (h && n.p.doll) this.wound(n.p, h, m.z); }
+      else if (m.e === 'rack') { if (n.p.arm) { n.p.arm.back = !m.h; if (m.h) n.p.arm.ready = true; this.onRack?.(n.p, !!m.h); } }
       else if (m.e === 'thud') { if (num(m.p, 1)) this.onSound?.(n.p, m.p); }
     });
   }
   jaw(d, way) { d.jaw.way = way < 0 ? -1 : 1; this.physics.unjaw(d); }
-  bruise(n, h) { if (!n.p.doll || !Array.isArray(h) || h.length !== 5 || !int(h[0], 0, 7) || !h.every(x => num(x, 8))) return; const p = n.p.doll.parts[h[0]], log = n.p.doll.log ??= []; if (log.length > 30) log.shift(); log.push(h); this.physics.onHurt?.(p, new V3(h[1], h[2], h[3]).applyQuaternion(p.q).add(p.pos), Math.max(0, Math.min(1.2, h[4]))); }
+  // shot, here or elsewhere: hits as in gore.js. `out`: it will not get up again
+  shot(p, hits, out) { p = root(p); const n = p.net; this.wound(p, hits, out); if (this.on && n) this.tell({ e: 'shot', i: n.id, h: packHits(hits), z: out ? 1 : 0 }); }
+  wound(p, hits, out, quiet = false) { const log = p.doll.log ??= []; for (const h of packHits(hits)) { if (log.length > 40) log.shift(); log.push(h); } if (out && p.doll.brain) p.doll.brain.out = true; this.onShot?.(p.doll, hits, quiet); }
+  bruise(n, h) { if (Array.isArray(h) && h.length === 7) { const g = goodHits([h]); if (g && n.p.doll) this.wound(n.p, g, false, true); return; } if (!n.p.doll || !Array.isArray(h) || h.length !== 5 || !int(h[0], 0, 7) || !h.every(x => num(x, 8))) return; const p = n.p.doll.parts[h[0]], log = n.p.doll.log ??= []; if (log.length > 30) log.shift(); log.push(h); this.physics.onHurt?.(p, new V3(h[1], h[2], h[3]).applyQuaternion(p.q).add(p.pos), Math.max(0, Math.min(1.2, h[4]))); }
 
   /* ---- where everything is, many times a second ---- */
   clock(g, t) { const d = this.now() - t; g.off = g.off === null || d < g.off || d - g.off > 1000 ? d : g.off + (d - g.off) * .01; g.seen = this.now(); }
@@ -96,7 +106,7 @@ export class Sync {
       else if (type === 2) while (r.more) {
         const id = r.u32(), epoch = r.u16(), f = r.u8(), mask = r.u8(), n = this.things.get(id), doll = f & 4, parts = []; const count = doll ? 8 + LIMBS.filter((_, i) => mask >> i & 1).length : 1; for (let i = 0; i < count; i++) parts.push({ pos: r.pos(), q: r.quat() });
         if (!n || !!doll !== !!n.p.doll) continue; if (n.owner !== from || epoch !== n.epoch) { if (n.owner === from || !this.beats(n, from, epoch)) continue; this.yield(n, from, epoch); }
-        n.track.add(t, { parts, mask }); n.up = !!(f & 2); if (!!(f & 1) !== !!n.p.theirs) this.physics.setRemote(n.p, true, !!(f & 1));
+        n.track.add(t, { parts, mask }); n.up = !!(f & 2); if (n.p.arm) { n.p.arm.slide = mask / 255; n.p.arm.ready = !!(f & 8); } if (!!(f & 1) !== !!n.p.theirs) this.physics.setRemote(n.p, true, !!(f & 1));
       }
     } catch { /* a damaged packet: the next one is along in a moment */ }
   }
@@ -110,8 +120,8 @@ export class Sync {
     let b = null; const flush = () => { if (b) this.blast(b.done()); b = null; };
     for (const n of this.things.values()) {
       if (n.owner !== this.me) continue; const p = n.p, d = p.doll; if ((d ? d.parts : [p]).every(x => x.body.isSleeping())) { if (n.rest > 5 && now - n.sent < 1500) continue; n.rest++; } else n.rest = 0; n.sent = now; // lying still: just a reminder now and then
-      const mask = d ? LIMBS.reduce((m, l, i) => m | (d.low[l] ? 1 << i : 0), 0) : 0, parts = d ? [...d.parts.slice(0, 8), ...LIMBS.map(l => d.low[l]).filter(Boolean)] : [p];
-      if (b && b.at + 8 + parts.length * 20 > 1100) flush(); b ??= new Writer().u8(2).u16(0).u32(now); b.u32(n.id).u16(n.epoch).u8((this.physics.isHeld(p) ? 1 : 0) | (d?.brain?.life > .5 ? 2 : 0) | (d ? 4 : 0)).u8(mask); for (const x of parts) b.pos(x.pos).quat(x.q);
+      const mask = d ? LIMBS.reduce((m, l, i) => m | (d.low[l] ? 1 << i : 0), 0) : p.arm ? Math.round(p.arm.slide * 255) : 0, parts = d ? [...d.parts.slice(0, 8), ...LIMBS.map(l => d.low[l]).filter(Boolean)] : [p];
+      if (b && b.at + 8 + parts.length * 20 > 1100) flush(); b ??= new Writer().u8(2).u16(0).u32(now); b.u32(n.id).u16(n.epoch).u8((this.physics.isHeld(p) ? 1 : 0) | (d?.brain?.life > .5 ? 2 : 0) | (d ? 4 : 0) | (p.arm?.ready ? 8 : 0)).u8(mask); for (const x of parts) b.pos(x.pos).quat(x.q);
     }
     flush();
   }
