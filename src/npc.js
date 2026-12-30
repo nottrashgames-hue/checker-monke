@@ -29,7 +29,7 @@ export function stance(b) {
 const e1 = new V3(), dq = new Q();
 export function live(P, doll, dt, head) {
   const b = doll.brain, T = doll.parts[0], hd = doll.parts[1]; b.t += dt;
-  if (!b.out && (doll.breaks.length || doll.joints.some(j => j.state !== 'whole'))) b.out = true; // too badly hurt ever to stand again
+  if (!b.out && doll.breaks.length) b.out = true; // too badly hurt ever to stand again
   if (b.out) { b.life = Math.max(0, b.life - dt * 3.5); if (b.life <= 0) return; }
   const held = P.holds.map(h => h && h.prop.lump === T.lump ? h : null), any = held.some(Boolean);
   if (b.down > 0) { b.down -= dt; b.life = 0; if (b.down <= 0) { if (any || T.vel.lengthSq() > .5) b.down = .25; else { b.x = T.pos.x; b.z = T.pos.z; const f = e1.set(0, 0, -1).applyQuaternion(T.q); if (Math.hypot(f.x, f.z) > .3) b.yaw = b.goal = Math.atan2(-f.x, -f.z); b.plants.forEach((p, i) => { p.k = 1; p.yaw = b.yaw; neutral(b, i, p.p); }); b.walk = 0; b.speed = 0; b.rest = 1.5; } } return; }

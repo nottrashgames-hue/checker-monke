@@ -46,7 +46,7 @@ world.computer.onKey = ([what, n], side) => {
   if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'ball', 'shaft', 'socket', 'vertebra', 'gob', 'upper', 'lower', 'tongue', 'lung', 'heart', 'liver', 'stomach', 'brain']), loadFlesh()]);
+const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'shaft', 'gob', 'upper', 'lower']), loadFlesh()]);
 const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
@@ -66,8 +66,8 @@ loco.held = physics.holds; loco.onPress = (i, p, at, gap, dt) => physics.press(p
 const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14), ear = new V3(), side = p => { ear.setFromMatrixColumn((renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).matrixWorld, 0); const d = p.distanceTo(headW); return (p.x - headW.x) * ear.x / (d + .3) + (p.y - headW.y) * ear.y / (d + .3) + (p.z - headW.z) * ear.z / (d + .3); };
 physics.onImpact = (p, power) => { if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos), side(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
 physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel', side(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
-// pulling ragdolls apart: wet noises, a rumble that grows as you strain, and it gets on your hands
-physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what === 'stretch' && j.no === 0 ? 'spine' : what === 'zip' && j.front > -.42 && j.front < -.18 || what === 'zip' && j.front > -.03 ? 'zipbone' : what, loud(j.pa), side(j.pa)); if (what !== 'skin') for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { const small = /stretch|zip|jawrip/.test(what); buzz(i, small ? .6 : 1, small ? 35 : 110); U.uBlood.value.setComponent(i, 1); } };
+// a bone or a jaw breaks: a wet crack, a jolt, and it gets on your hands
+physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what, loud(j.pa), side(j.pa)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, 1, 110); U.uBlood.value.setComponent(i, 1); } };
 physics.onHurt = (p, at, power) => { items.injury.hurt(p, at, power); sfx.hurt(power * loud(at), side(at)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(at) < .3) buzz(i, .3 + power * .6, 45); };
 physics.onStep = (at, v) => { if (mode !== 'menu') sfx.step((.25 + v) * loud(at), side(at)); };
 physics.onRelease = (H, i) => { hand[i].grip = false; buzz(i, .12, 15); };
@@ -75,7 +75,7 @@ const basis = new THREE.Matrix4(), bx = new V3(), by = new V3(), bz = new V3();
 const handQuat = (fwd, up, out) => { bz.copy(fwd).normalize().negate(); by.copy(up).addScaledVector(bz, -up.dot(bz)).normalize(); bx.crossVectors(by, bz); return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz)); };
 const gunHand = () => items.side();
 function grab(i, opt) {
-  const H = hand[i], got = physics.grab(i, H.palm, handQuat(H.fwd, H.up, H.q), { tip: avatar.tips[i], ...opt }); if (!got) return null;
+  const H = hand[i], got = physics.grab(i, H.palm, handQuat(H.fwd, H.up, H.q), opt); if (!got) return null;
   H.palm.copy(got.anchor); sfx.grab(); buzz(i, .45, 35); if (got.prop === items.gun) items.open = true; return got;
 }
 function fire(i) { const what = items.fire(headW); if (what === 'clear') sfx.clear(); else sfx.zap(); buzz(i, .7, 45); }
@@ -168,7 +168,7 @@ function clearGround(H, p) { // fingers lie flat on a surface rather than sinkin
 const sq = new THREE.Quaternion(), sv = new V3();
 function steady(H, G, t, i, dt) {
   const k = G.age < .03 ? 1 : 1 - Math.exp(-22 * dt); physics.handQuat(i, sq); H.off ??= new V3(); H.offQ ??= new THREE.Quaternion(); H.off.lerp(sv.copy(G.anchor).sub(t.pos), k); H.palm.copy(t.pos).add(H.off); sv.copy(H.palm).sub(G.anchor).clampLength(0, .012); H.palm.copy(G.anchor).add(sv);
-  if (G.eye) sq.copy(t.quat); sq.premultiply(tmpQ.copy(t.quat).invert()); H.offQ.slerp(sq, k); H.q.copy(t.quat).multiply(H.offQ); 
+  sq.premultiply(tmpQ.copy(t.quat).invert()); H.offQ.slerp(sq, k); H.q.copy(t.quat).multiply(H.offQ); 
 }
 const targets = [0, 1].map(() => ({ pos: new V3(), quat: new THREE.Quaternion() }));
 function simulate(dt) {
@@ -183,7 +183,7 @@ function simulate(dt) {
   });
   if (mode !== 'menu') physics.step(dt, targets, headW);
   // a hand that holds something goes where the thing is: heavy things lag, jammed things stop
-  physics.holds.forEach((G, i) => { if (!G) return; const H = hand[i], g = G.prop === items.gun; if (G.prop.doll || G.eye || G.prop.kind === 'eye') steady(H, G, targets[i], i, dt); else { H.palm.copy(G.anchor); physics.handQuat(i, H.q); } H.fwd.set(0, 0, -1).applyQuaternion(H.q); H.up.set(0, 1, 0).applyQuaternion(H.q); H.curl = g ? [.35 + H.want[0] * .5, .85, .5] : [.42, .42, .35]; });
+  physics.holds.forEach((G, i) => { if (!G) return; const H = hand[i], g = G.prop === items.gun; if (G.prop.doll) steady(H, G, targets[i], i, dt); else { H.palm.copy(G.anchor); physics.handQuat(i, H.q); } H.fwd.set(0, 0, -1).applyQuaternion(H.q); H.up.set(0, 1, 0).applyQuaternion(H.q); H.curl = g ? [.35 + H.want[0] * .5, .85, .5] : [.42, .42, .35]; });
   avatar.update(dt, headW, headQW, hand, loco.vel);
 }
 const away = new V3(0, 99, 0); let strain = 0;

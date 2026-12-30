@@ -23,7 +23,7 @@ export function createInjuries({ avatar, flesh }) {
   return {
     hide, me, coat: () => hide.coat(), start(d, s, w) { dolls = d; spill = s; wet = w; },
     clean() { me.wash(); },
-    clear(s) { s.coat.wash(); s.cuts = 0; s.u.uCutA.value.forEach(v => v.w = 0); s.u.uSock.value.set(0, 0); },
+    clear(s) { s.coat.wash(); s.cuts = 0; s.u.uCutA.value.forEach(v => v.w = 0); },
     // a blow leaves a bruise that darkens with every knock. It never cuts
     hurt(p, at, power) {
       const s = slot(p.doll); if (!s) return; const c = hide.closest(toRest(p, at), .11); if (!c) return; const side = t.set(R1(), R1(), R1()).cross(c.n).normalize().clone();
@@ -34,7 +34,6 @@ export function createInjuries({ avatar, flesh }) {
       const p = br.a, s = slot(p.doll), n = br.out.clone().applyQuaternion(DOLL.parts[p.no].r0), c = hide.closest(DOLL.parts[p.no].c.clone().addScaledVector(n, .048), .06); if (!s || !c) return; const along = new V3(0, 1, 0).applyQuaternion(DOLL.parts[p.no].r0);
       cut(s, c.p, along, .034, .0150); cut(s, n.clone().cross(along).multiplyScalar(.008).add(c.p), n.clone().cross(along).addScaledVector(along, .4).normalize(), .024, .0050); s.coat.paint(c.p, .060, BRUISE, .95); s.coat.paint(c.p, .046, BLOOD, .75); s.coat.paint(DOLL.parts[p.no].c, .085, BRUISE, .45); for (let i = 0; i < 4; i++) leak(s, p, along.clone().multiplyScalar(R1() * .02).add(c.p), c.n, 8 + R() * 6, i ? 0 : 14); spray(p, c.p, c.n, 46, 1.9);
     },
-    socket(e) { const s = slot(e.doll); if (!s) return; s.u.uSock.value.setComponent(e.eye, 1); const at = new V3((e.eye ? -1 : 1) * .048, -.006, -.075), c = hide.closest(at, .06); if (!c) return; s.coat.paint(new V3(at.x, .016, -.07), .050, BRUISE, .55); s.coat.paint(at, .034, BLOOD, .7); for (let i = 0; i < 4; i++) leak(s, e.a, hide.closest(t.copy(at).add(new V3(R1() * .016, -.006, 0)), .06).p, c.n, 7 + R() * 6, i ? 0 : 6); spray(e.a, at, c.n, 22, 1.2); },
     // the jaw gives: split cheeks, blood from the mouth
     jaw(j) { const s = slot(j.doll); if (!s) return; for (const x of [-.055, -.03, 0, .03, .055]) s.coat.paint(new V3(x, -.075, -.055), .034, BLOOD, .6); for (const x of [-1, 1]) { s.coat.paint(new V3(x * .07, -.07, -.02), .05, BRUISE, .7); const c = hide.closest(t.set(x * .03 * R(), -.088, -.07), .05); if (c) leak(s, j.a, c.p, c.n, 8 + R() * 5, 9); } spray(j.a, new V3(0, -.075, -.075), new V3(0, -.2, -1).normalize(), 30, 1.5); },
     // some of what sprays out near you is meant for you: a velocity that gets there, or null
