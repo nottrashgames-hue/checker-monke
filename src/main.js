@@ -6,6 +6,7 @@ import { createWorld } from './world.js';
 import { createPhysics } from './physics.js';
 import { loadFlesh } from './flesh.js';
 import { createItems, loadSculpts } from './items.js';
+import { ground } from './ground.js';
 import * as sfx from './audio.js';
 
 const V3 = THREE.Vector3, $ = id => document.getElementById(id), Y = new V3(0, 1, 0);
@@ -15,8 +16,8 @@ renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor'); re
 
 const scene = new THREE.Scene(), rig = new THREE.Group(), camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .03, 800);
 rig.add(camera); scene.add(rig);
-scene.add(new THREE.HemisphereLight(0xd8ecff, 0x9fb58a, 2.25));
-const sun = new THREE.DirectionalLight(0xfff0d6, 2.2); sun.position.set(.45, .75, .40); scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xe6ebf4, 0x8f7763, 2.5));
+const sun = new THREE.DirectionalLight(0xf4f2ee, 1.1); sun.position.set(.45, .75, .40); scene.add(sun);
 
 const PALETTE = [ // fur, tips, skin
   ['Tangerine', '#e2601a', '#ffa850', '#cfc0b2'], ['Blueberry', '#1f5fd0', '#5aa6ff', '#c6c8d0'], ['Bubblegum', '#d63c86', '#ff8fc0', '#dcc2c4'],
@@ -40,13 +41,13 @@ const setRGB = v => {
   paint('Custom', css(mix(s, [.16, .15, .15], .12)), css(mix(s, [1, 1, 1], .34)), css(mix([.79, .75, .72], s, .10)));
 };
 
-const loco = new Locomotion(); world = createWorld(scene, U, PALETTE); loco.boxes.push(...world.boxes);
+const loco = new Locomotion(); world = createWorld(scene, U, PALETTE); loco.boxes.push(...world.boxes); loco.map = world.map;
 { let f = 0, m = ''; try { f = +localStorage.getItem('fur') || 0; m = localStorage.getItem('rgb') || ''; } catch {} f === -1 && /^\d{3}$/.test(m) ? setRGB([...m].map(Number)) : setColour(f < 0 ? 0 : f); }
 world.computer.onKey = ([what, n], side) => {
   if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'shaft', 'gob', 'upper', 'lower']), loadFlesh()]);
+const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'shaft', 'gob', 'upper', 'lower']), loadFlesh(), world.ready]);
 const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
@@ -161,7 +162,7 @@ function readDesktop(dt, demo) {
 /* ---------- frame ---------- */
 const bz2 = new V3(), by2 = new V3(), headW = new V3(), headQW = new THREE.Quaternion(), camP = new V3(), camT = new V3(), camPos = new V3(0, 1, -2), camLook = new V3(); let orbit = 0;
 function clearGround(H, p) { // fingers lie flat on a surface rather than sinking into it
-  const len = .140, minY = -(p.y - .019) / len; if (H.fwd.y < minY && minY > -1) { const m = Math.max(minY, -.95), h = Math.hypot(H.fwd.x, H.fwd.z); if (h < .15) H.fwd.addScaledVector(gx.set(0, 0, -1).applyQuaternion(headQW).setY(0).normalize(), .3); const k = Math.sqrt(1 - Math.min(m * m, .99)) / Math.hypot(H.fwd.x, H.fwd.z); H.fwd.set(H.fwd.x * k, m, H.fwd.z * k).normalize(); }
+  const len = .140, minY = -(p.y - ground.at(p.x, p.z) - .019) / len; if (H.fwd.y < minY && minY > -1) { const m = Math.max(minY, -.95), h = Math.hypot(H.fwd.x, H.fwd.z); if (h < .15) H.fwd.addScaledVector(gx.set(0, 0, -1).applyQuaternion(headQW).setY(0).normalize(), .3); const k = Math.sqrt(1 - Math.min(m * m, .99)) / Math.hypot(H.fwd.x, H.fwd.z); H.fwd.set(H.fwd.x * k, m, H.fwd.z * k).normalize(); }
 }
 // holding flesh: your hand keeps to its place on the body, but the little shakes of the pull are taken out. What is smoothed
 // is how far the hand is from where you really hold it, so it never lags behind you
@@ -212,7 +213,7 @@ function placeCamera(dt) {
     const wide = innerWidth > 760, a = Math.sin(U.uTime.value * .22) * .42 + .22, R = wide ? 1.75 : 2.3; 
     camT.set(headW.x - (wide ? .34 * Math.cos(a) : 0), wide ? .44 : .22, headW.z - (wide ? .34 * Math.sin(a) : 0)); camP.set(headW.x - Math.sin(a) * R, .72, headW.z + Math.cos(a) * R); camera.position.copy(camP); camera.up.set(0, 1, 0);
   } else if (third) {
-    const b = new V3(.32, .30, 1.75).applyEuler(new THREE.Euler(look.pitch * .8, look.yaw, 0, 'YXZ')); camP.copy(headW).add(b); camP.y = Math.max(.12, camP.y); camera.position.lerp(camP, 1 - Math.exp(-14 * dt)); camT.copy(headW).add(new V3(.2, .02, -1.2).applyEuler(new THREE.Euler(look.pitch, look.yaw, 0, 'YXZ')));
+    const b = new V3(.32, .30, 1.75).applyEuler(new THREE.Euler(look.pitch * .8, look.yaw, 0, 'YXZ')); camP.copy(headW).add(b); camP.y = Math.max(ground.at(camP.x, camP.z) + .12, camP.y); camera.position.lerp(camP, 1 - Math.exp(-14 * dt)); camT.copy(headW).add(new V3(.2, .02, -1.2).applyEuler(new THREE.Euler(look.pitch, look.yaw, 0, 'YXZ')));
   } else { camera.position.copy(rigInv(headW)); camera.quaternion.copy(headQL); camera.updateMatrixWorld(); return; }
   // desktop views are world space, so undo the rig
   camera.lookAt(camT); const m = new THREE.Matrix4().lookAt(camera.position, camT, Y); camera.quaternion.setFromRotationMatrix(m);

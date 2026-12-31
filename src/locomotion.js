@@ -10,14 +10,14 @@ const n0 = new V3(), pa = new V3(), pb = new V3(), lp = new V3();
 export class Locomotion {
   constructor() {
     this.pos = new V3(0, 0, 0);         // rig origin
-    this.vel = new V3(); this.boxes = []; this.shapes = []; this.held = [null, null]; this.loaded = [false, false]; this.hitProp = null; this.soft = false; this.hist = []; this.avg = new V3(); this.prev = new V3(); this.lastHead = new V3();
+    this.vel = new V3(); this.map = null; this.boxes = []; this.shapes = []; this.held = [null, null]; this.loaded = [false, false]; this.hitProp = null; this.soft = false; this.hist = []; this.avg = new V3(); this.prev = new V3(); this.lastHead = new V3();
     this.hands = [0, 1].map(() => ({ last: new V3(), touching: false, hit: null, n: new V3(0, 1, 0) }));
     this.grounded = false; this.ready = false; this.onTap = null; this.onLand = null; this.onPress = null; this.onHit = null;
   }
-  // signed distance + normal of the whole world: the infinite plane, fixed boxes, and loose props near the player.
+  // signed distance + normal of the whole world: the land and what grows on it (src/forest.js, or a plain floor without one), fixed boxes, and loose props near the player.
   // With `soft` on (head and torso) a prop only counts when it is underneath: you can stand on a crate, or shove it aside
   sdf(p, n) {
-    let d = p.y; n.set(0, 1, 0); this.what = 'ground'; this.hitProp = null;
+    let d = p.y; if (this.map) d = this.map.sdf(p, n); else n.set(0, 1, 0); this.what = this.map?.what ?? 'ground'; this.hitProp = null;
     for (const b of this.boxes) {
       const c = Math.cos(b.yaw), s = Math.sin(b.yaw), X = p.x - b.c.x, Z = p.z - b.c.z;
       const lx = X * c - Z * s, lz = X * s + Z * c, ly = p.y - b.c.y;
@@ -71,7 +71,7 @@ export class Locomotion {
 
   step(dt, headL, handsL, toWorld) {
     if (!this.ready) this.reset(headL, handsL, toWorld);
-    const { pos, vel, hands } = this;
+    const { pos, vel, hands } = this; this.map?.focus(toWorld(headL));
     /* rigidbody: gravity, then keep the head and torso out of the world */
     vel.y -= G * dt; const vyIn = vel.y; pos.addScaledVector(vel, dt);
     this.soft = true; const was = this.grounded; this.grounded = false; const nn = new V3();
@@ -120,7 +120,7 @@ export class Locomotion {
     this.soft = false; pos.add(mv);
     const head = toWorld(headL); this.lastHead.copy(head);
     // torso on the floor again after the push, so pressing down lifts you and pulling up never sinks you
-    if (head.y < BODY_H) { pos.y += BODY_H - head.y; this.lastHead.y = BODY_H; }
+    const low = BODY_H + (this.map?.height(head.x, head.z) ?? 0); if (head.y < low) { pos.y += low - head.y; this.lastHead.y = low; }
     for (let i = 0; i < 2; i++) {
       const c = cur(i), h = hands[i]; if (this.held[i]) { h.last.copy(this.held[i].anchor); continue; } move.copy(c).sub(h.last);
       const hit = this.sweepSlide(h.last, HAND_R, move, fin, both ? SLIDE : .001);

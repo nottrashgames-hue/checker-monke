@@ -1,6 +1,7 @@
 // What the props look like, plus the spawn gun: its menu, aiming and stand.
 import * as THREE from 'three';
 import { KINDS, DEBRIS } from './physics.js';
+import { ground } from './ground.js';
 import { createMenu, ITEMS as MENU, step } from './spawnmenu.js';
 import { createRagdolls } from './ragdoll.js';
 import { createGore } from './gore.js';
@@ -133,7 +134,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
   const FX = { spark: batch(new THREE.OctahedronGeometry(1, 0), add(new THREE.MeshBasicMaterial({ color: 0x7af2ff })), 220, true), glow: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: radial([[0, 1], [.18, .6], [.5, .16], [1, 0]]), color: 0x4fe6ff })), 24, true) };
   for (const k in FX) { FX[k].I.renderOrder = 5; FX[k].n = 0; } const live = [], R1 = () => Math.random() * 2 - 1, fq = new Q(), fs = new V3(), fv = new V3();
   const effect = (from, to, bottom) => {
-    const base = new V3(to.x, Math.max(.012, to.y - bottom + .006), to.z), path = to.clone().sub(from), L = path.length(), dirn = path.clone().normalize();
+    const base = new V3(to.x, Math.max(ground.at(to.x, to.z) + .012, to.y - bottom + .006), to.z), path = to.clone().sub(from), L = path.length(), dirn = path.clone().normalize();
     live.push({ k: 'glow', pos: from.clone().addScaledVector(dirn, .01), life: .14, s: .13, s1: .05 }, { k: 'glow', pos: to.clone(), wait: .06, life: .45, s: .15, s1: .62, a: .55 });
     for (let i = 0; i < 22; i++) live.push({ k: 'spark', pos: from.clone().addScaledVector(path, i / 22), vel: new V3(R1(), R1(), R1()).multiplyScalar(.22).addScaledVector(dirn, .5), wait: i / 22 * .07, life: .16 + Math.random() * .16, s: .0055, dir: dirn, long: Math.min(6, L * 4 + 2) });   // the bolt
     for (let i = 0; i < 34; i++) live.push({ k: 'spark', c: base, r: .27 + Math.random() * .06, t: i * 2.4, w: 7 + Math.random() * 3, up: bottom * 2 / APPEAR * (.75 + Math.random() * .6), wait: .06 + Math.random() * .34, life: .3 + Math.random() * .25, s: .0045 + Math.random() * .004, pos: new V3() }); // swirl up round it
@@ -178,7 +179,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
     toggle() { api.open = !api.open; },
     target(head) {
       const kind = MENU[api.sel][0], K = KINDS[kind]; dir.set(0, 0, -1).applyQuaternion(gun.q); const from = t1.set(0, .027, -.172).applyQuaternion(gun.q).add(gun.pos).clone(), hit = physics.aim(from, dir, 5), dist = hit ? hit.dist : 2.2;
-      const pos = from.clone().addScaledVector(dir, dist); if (K) { if (hit) pos.addScaledVector(hit.normal, hit.normal.y > .5 ? K.bottom + .012 : .32); pos.y = Math.max(K.bottom + .012, pos.y); const f = t2.set(pos.x - head.x, 0, pos.z - head.z), l = f.length(); if (l < .55) { if (l < .05) f.set(dir.x, 0, dir.z); f.setLength(.55); pos.x = head.x + f.x; pos.z = head.z + f.z; } }
+      const pos = from.clone().addScaledVector(dir, dist); if (K) { if (hit) pos.addScaledVector(hit.normal, hit.normal.y > .5 ? K.bottom + .012 : .32); pos.y = Math.max(ground.at(pos.x, pos.z) + K.bottom + .012, pos.y); const f = t2.set(pos.x - head.x, 0, pos.z - head.z), l = f.length(); if (l < .55) { if (l < .05) f.set(dir.x, 0, dir.z); f.setLength(.55); pos.x = head.x + f.x; pos.z = head.z + f.z; } }
       return { kind, from, pos, end: from.clone().addScaledVector(dir, dist), q: new Q().setFromAxisAngle(UP, Math.atan2(pos.x - head.x, pos.z - head.z)) };
     },
     fire(head) { const t = api.target(head); charge = 1;
@@ -189,9 +190,9 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
     poke(tip) { const i = menuUi.poke(tip); if (i < 0) return false; if (i === api.sel) api.onSelect?.(); else api.select(i); return true; },
     update(dt, head) {
       T += dt; holo.uT.value = T; charge = Math.max(0, charge - dt * 2.6); glow.value = .95 + .10 * Math.sin(T * 3) + charge * 2.2; const s = api.side(), n = {}; for (const k in B) n[k] = 0; let sh = 0;
-      if (s < 0) { lost = !gun.body.isFixed() && gun.pos.distanceTo(head) > 7 ? lost + dt : 0; if (lost > 1.5 || gun.pos.y < -1) { physics.remove(gun); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); lost = 0; } } // a gun left behind goes back to its stand
+      if (s < 0) { lost = !gun.body.isFixed() && gun.pos.distanceTo(head) > 7 ? lost + dt : 0; if (lost > 1.5 || gun.pos.y < ground.at(gun.pos.x, gun.pos.z) - 1) { physics.remove(gun); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); lost = 0; } } // a gun left behind goes back to its stand
       const place = (k, pos, q, size, fade) => { const b = B[k], i = n[k]++; if (i >= b.I.instanceMatrix.count) return; b.I.setMatrixAt(i, m4.compose(pos, q, one.setScalar(size))); if (b.fade) b.fade.setX(i, fade); };
-      const shade = (p, r, y, fade = 1) => { if (sh >= 72) return; const h = Math.max(0, p.y - y), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, .004 + sh * .00002, p.z), t0, one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
+      const shade = (p, r, y, fade = 1) => { if (sh >= 72) return; const G = ground.at(p.x, p.z), h = Math.max(0, p.y - y - G), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, G + .012 + sh * .00002, p.z), ground.tilt(p.x, p.z, t0), one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
       for (const p of physics.props) { if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.doll.parts[0].born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); shade(p.pos, { crate: .74, chair: .66, barrel: .66, gun: .24 }[p.kind], p.K.bottom, a); }
       runFx(dt, head); dolls.update(physics); gore.update(dt, physics);
       for (const x of physics.debris) place(x.kind, x.pos, x.q, 1, x.fade);

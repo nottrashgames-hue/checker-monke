@@ -2,12 +2,13 @@
 // enough to be shoved, grabbed and knocked over. The ape has no legs, so it stands and walks on its hands.
 import { Vector3 as V3, Quaternion as Q, Matrix4 as M4 } from 'three';
 import { DOLL } from './doll.js';
+import { ground } from './ground.js';
 const HEAD_Y = .600, Y = new V3(0, 1, 0), NECK = DOLL.joints[0].at, R = Math.random, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const L1 = .31, L2 = .31, m1 = new M4(), m2 = new M4(), basis = (a, b, m) => m.makeBasis(a, b, new V3().crossVectors(a, b));
 // rest frames of the arms: along the bone and round the elbow; and of the hands: fingers, thumb, palm
 const ARMS = [1, -1].map((s, k) => { const j = DOLL.joints[1 + k * 3], e = DOLL.joints[2 + k * 3], w = DOLL.joints[3 + k * 3], d = e.at.clone().sub(j.at).normalize(); return { s, u: 2 + k * 3, S: j.at, E: e.at, W: w.at, d, h: e.hinge, rest: basis(d, e.hinge, new M4()).transpose(), hand: new M4().makeBasis(d, new V3(0, 0, -1), new V3(-.7317 * s, -.6816, 0).normalize()).transpose() }; });
 
-export function createBrain(mode, pos, yaw) { const b = { mode, x: pos.x, y: Math.max(0, pos.y - .252), z: pos.z, yaw, home: pos.clone(), speed: 0, goal: yaw, rest: 1 + R() * 2, walk: 0, life: 1, down: 0, look: new V3(), lookT: 0, eye: { yaw: 0, pitch: 0 }, t: R() * 9, lean: 0, plants: [], out: false }; b.plants = [0, 1].map(i => ({ p: neutral(b, i, new V3()), from: new V3(), to: new V3(), k: 1, yaw })); return b; }
+export function createBrain(mode, pos, yaw) { const b = { mode, x: pos.x, y: Math.max(ground.at(pos.x, pos.z), pos.y - .252), z: pos.z, yaw, home: pos.clone(), speed: 0, goal: yaw, rest: 1 + R() * 2, walk: 0, life: 1, down: 0, look: new V3(), lookT: 0, eye: { yaw: 0, pitch: 0 }, t: R() * 9, lean: 0, plants: [], out: false }; b.plants = [0, 1].map(i => ({ p: neutral(b, i, new V3()), from: new V3(), to: new V3(), k: 1, yaw })); return b; }
 const spin = (x, z, yaw, out) => out.set(x * Math.cos(yaw) + z * Math.sin(yaw), 0, -x * Math.sin(yaw) + z * Math.cos(yaw));
 const neutral = (b, i, out) => { spin((i ? -1 : 1) * .265, -.13 - b.speed * .16, b.yaw, out); out.x += b.x; out.z += b.z; return out; }; // where a hand wants to be planted
 
@@ -35,13 +36,13 @@ export function live(P, doll, dt, head) {
   if (b.down > 0) { b.down -= dt; b.life = 0; if (b.down <= 0) { if (any || T.vel.lengthSq() > .5) b.down = .25; else { b.x = T.pos.x; b.z = T.pos.z; const f = e1.set(0, 0, -1).applyQuaternion(T.q); if (Math.hypot(f.x, f.z) > .3) b.yaw = b.goal = Math.atan2(-f.x, -f.z); b.plants.forEach((p, i) => { p.k = 1; p.yaw = b.yaw; neutral(b, i, p.p); }); b.walk = 0; b.speed = 0; b.rest = 1.5; } } return; }
   if (!b.out) b.life = Math.min(1, b.life + dt / 1.1);
 
-  if ((b.feel = (b.feel ?? 0) - dt) < 0) { b.feel = .12; const h = P.world.castRay(P.ray(new V3(b.x, T.pos.y, b.z), new V3(0, -1, 0)), 3, true, undefined, undefined, undefined, undefined, c => P.byCollider.get(c.handle)?.doll !== doll); b.floor = h ? Math.max(0, T.pos.y - (h.timeOfImpact ?? h.toi)) : 0; if (b.floor > b.y + .12 && b.life > .9) b.floor = b.y; } b.y += (b.floor - b.y) * Math.min(1, dt * 9); // what it is standing on
+  if ((b.feel = (b.feel ?? 0) - dt) < 0) { b.feel = .12; const h = P.world.castRay(P.ray(new V3(b.x, T.pos.y, b.z), new V3(0, -1, 0)), 3, true, undefined, undefined, undefined, undefined, c => P.byCollider.get(c.handle)?.doll !== doll); b.floor = Math.max(ground.at(b.x, b.z), h ? T.pos.y - (h.timeOfImpact ?? h.toi) : -1e3); if (b.floor > b.y + .12 && b.life > .9) b.floor = b.y; } b.y += (b.floor - b.y) * Math.min(1, dt * 9); // what it is standing on
 
   /* mind: potter about, look round, watch whoever is close */
   const near = head ? Math.hypot(head.x - b.x, head.z - b.z) : 99; let vx = 0;
   if (b.mode === 'wander' && b.life > .95 && !any) {
     if (b.walk > 0) { b.walk -= dt; const turnBy = wrap(b.goal - b.yaw); b.yaw += clamp(turnBy, -1.7 * dt, 1.7 * dt); if (Math.abs(turnBy) < .7) vx = .46;
-      if ((b.peek = (b.peek ?? 0) - dt) < 0) { b.peek = .2; const f = spin(0, -1, b.yaw, new V3()), from = new V3(b.x, .27, b.z).addScaledVector(f, .20), hit = P.world.castRay(P.ray(from, f), .62, true, undefined, undefined, undefined, undefined, c => P.byCollider.get(c.handle)?.doll !== doll); const player = head && near < .95 && e1.set(head.x - b.x, 0, head.z - b.z).dot(f) > 0; if (hit || player) { b.goal = b.yaw + (R() < .5 ? -1 : 1) * (1.4 + R() * 1.2); if (player) { b.walk = 0; b.rest = 1.5 + R() * 2; } } }
+      if ((b.peek = (b.peek ?? 0) - dt) < 0) { b.peek = .2; const f = spin(0, -1, b.yaw, new V3()), from = new V3(b.x, b.y + .27, b.z).addScaledVector(f, .20), hit = P.world.castRay(P.ray(from, f), .62, true, undefined, undefined, undefined, undefined, c => P.byCollider.get(c.handle)?.doll !== doll); const player = head && near < .95 && e1.set(head.x - b.x, 0, head.z - b.z).dot(f) > 0; if (hit || player) { b.goal = b.yaw + (R() < .5 ? -1 : 1) * (1.4 + R() * 1.2); if (player) { b.walk = 0; b.rest = 1.5 + R() * 2; } } }
       if (b.walk <= 0) b.rest = .8 + R() * 3.5;
     } else if ((b.rest -= dt) < 0) { const gone = Math.hypot(b.home.x - b.x, b.home.z - b.z); b.goal = gone > 2.6 ? Math.atan2(b.x - b.home.x, b.z - b.home.z) + (R() - .5) * .8 : b.yaw + (R() - .5) * 4.2; b.walk = 1.6 + R() * 4; }
   }

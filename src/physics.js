@@ -3,6 +3,7 @@ import RAPIER from 'rapier';
 import { Vector3 as V3, Quaternion as Q } from 'three';
 import { DOLL, DOLL_AT, HINGE } from './doll.js';
 import { createBrain, stance, live, knock } from './npc.js';
+import { ground } from './ground.js';
 export { DOLL };
 
 const G = 9.8, MAX_PROPS = 24, MAX_DEBRIS = 90, REACH = .10, BREAK_GRIP = .75;
@@ -26,6 +27,9 @@ const MAX_DOLLS = 4;
 const g = (member, filter) => (member << 16) | filter, STATIC = 1, PROP = 2, TORSO = 4, HELD = 8, BITS = 16;
 const GROUP = { fixed: g(STATIC, 0xffff), prop: g(PROP, 0xffff), held: g(HELD, STATIC | PROP | HELD | BITS), torso: g(TORSO, PROP), bits: g(BITS, STATIC | PROP | HELD) }; // loose bits ignore each other: nobody can tell, and it is far cheaper
 
+// the same land and the same trees and rocks that src/forest.js describes, as Rapier shapes
+const landShape = m => { const n = Math.sqrt(m.H.length), h = new Float32Array(m.H.length); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[i * n + j] = m.H[j * n + i]; return RAPIER.ColliderDesc.heightfield(n - 1, n - 1, h, { x: m.size, y: 1, z: m.size }); };
+const solidShape = s => s.t === 'cone' ? RAPIER.ColliderDesc.cylinder(s.len / 2, (s.ra + s.rb) / 2).setTranslation(s.c.x, s.c.y, s.c.z).setRotation(qa.setFromUnitVectors(Y1, s.d)) : RAPIER.ColliderDesc.convexHull(s.hull.map(x => x * s.s)).setTranslation(s.c.x, s.c.y, s.c.z).setRotation(s.q);
 export async function createPhysics(statics) { await RAPIER.init(); return new Physics(statics); }
 
 const a = new V3(), b = new V3(), c = new V3(), d = new V3(), qa = new Q(), qb = new Q(), Y1 = new V3(0, 1, 0), other = (P, c) => c && P.byCollider.get(c.handle);
@@ -35,7 +39,7 @@ class Physics {
     this.props = []; this.debris = []; this.holds = [null, null]; this.id = 0; this.time = 0;
     this.onBreak = this.onImpact = this.onRelease = this.onHurt = this.onStep = null; this.fixed = new Set();
     const fix = (desc) => { const col = this.world.createCollider(desc.setFriction(1).setCollisionGroups(GROUP.fixed)); this.fixed.add(col.handle); return col; };
-    fix(new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 1, z: 0 })));
+    this.fix = fix; this.built = new Set(); fix(ground.map ? landShape(ground.map) : new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 1, z: 0 })));
     for (const s of statics) fix(RAPIER.ColliderDesc.cuboid(s.h.x, s.h.y, s.h.z).setTranslation(s.c.x, s.c.y, s.c.z).setRotation(qa.setFromAxisAngle(a.set(0, 1, 0), s.yaw)));
     // the player's belly shoves things aside
     this.torso = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -50, 0));
@@ -222,7 +226,7 @@ class Physics {
     if (p.dead) return; const { pos, q, vel, w } = p, P = pos.clone(), R = q.clone(), v = vel.clone().multiplyScalar(.45).addScaledVector(push, .18).clampLength(0, 5), W = w.clone().multiplyScalar(.4); this.remove(p); this.onBreak?.(P, v, p.kind);
     const flat = new Q(), half = Math.PI / 2, up = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]], kind0 = p.kind;
     const add = (kind, at, rot) => {
-      const o = new V3(...at), out = o.clone().applyQuaternion(R), wp = out.clone().add(P); wp.y = Math.max(.03, wp.y);
+      const o = new V3(...at), out = o.clone().applyQuaternion(R), wp = out.clone().add(P); wp.y = Math.max(ground.at(wp.x, wp.z) + .03, wp.y);
       const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(wp.x, wp.y, wp.z).setRotation(R.clone().multiply(rot)).setAngularDamping(.6)
         .setLinvel(v.x + out.x * (3 + Math.random() * 5), v.y + out.y * 4 + .6 + Math.random() * 1.1, v.z + out.z * (3 + Math.random() * 5)).setAngvel({ x: W.x + (Math.random() - .5) * 9, y: W.y + (Math.random() - .5) * 9, z: W.z + (Math.random() - .5) * 9 }));
       this.world.createCollider((kind === THIN ? RAPIER.ColliderDesc.cylinder(DEBRIS[kind][1], DEBRIS[kind][0]) : RAPIER.ColliderDesc.cuboid(...DEBRIS[kind])).setDensity(300).setFriction(.9).setRestitution(.12).setCollisionGroups(GROUP.bits), body);
@@ -248,6 +252,11 @@ class Physics {
     const live = this.debris.filter(x => x.down < LINGER); live.slice(0, Math.max(0, live.length - MAX_DEBRIS)).forEach(x => x.down = LINGER + FADE * .8);
   }
 
+  // Trees and rocks become solid the first time a player or a prop comes near them, and stay solid
+  build(head) {
+    if (!ground.map) return; const go = (p, r) => { for (const k of ground.map.around(p.x, p.z, r)) if (!this.built.has(k)) { this.built.add(k); for (const s of ground.map.solidsIn(k)) this.fix(solidShape(s)); } };
+    go(head, 10); for (const p of this.props) if (!p.body.isSleeping()) go(p.pos, 6);
+  }
   /* ---- step ---- */
   // targets[i] = { pos, quat } where each hand wants to be; head = the player's head
   step(dt, targets, head) {
@@ -257,7 +266,7 @@ class Physics {
     const aims = this.resist(targets, dt); this.holds.forEach((H, i) => { if (H) this.drive(H, aims[i], targets[i].quat, dt, two ? .35 : 1); });
     this.bend(targets, dt);
     this.props.forEach(p => { calm(p); p.speed = p.vel.length(); (p.was ??= new V3()).copy(p.vel); }); // nothing ever moves faster than a hard throw, however it got squeezed
-    if (head) { const y = Math.max(.24, head.y - .34), t = this.torso.translation(), to = { x: head.x, y, z: head.z }; if (Math.hypot(t.x - to.x, t.y - y, t.z - to.z) > .12) this.torso.setTranslation(to, true); this.torso.setNextKinematicTranslation(to); }
+    if (head) { this.build(head); const y = Math.max(ground.at(head.x, head.z) + .24, head.y - .34), t = this.torso.translation(), to = { x: head.x, y, z: head.z }; if (Math.hypot(t.x - to.x, t.y - y, t.z - to.z) > .12) this.torso.setTranslation(to, true); this.torso.setNextKinematicTranslation(to); }
     for (const p of this.props) if (p.doll?.parts[0] === p) { p.doll.quiet -= dt; this.stiffen(p.doll, dt); if (p.doll.jaw.state === 'broken') this.loll(p.doll.jaw, dt); if (p.doll.brain) live(this, p.doll, dt, head); }
     this.world.timestep = dt; this.world.step();
 
@@ -286,7 +295,7 @@ class Physics {
     });
     for (const x of this.debris) {
       x.age += dt; x.pos.copy(x.body.translation()); x.q.copy(x.body.rotation());
-      if (x.down > 0 || x.pos.y < .10 || x.age > 5) x.down += dt; x.fade = Math.min(1, 1 - (x.down - LINGER) / FADE);
+      if (x.down > 0 || x.pos.y < ground.at(x.pos.x, x.pos.z) + .10 || x.age > 5) x.down += dt; x.fade = Math.min(1, 1 - (x.down - LINGER) / FADE);
     }
     this.debris = this.debris.filter(x => x.fade > 0 || (this.world.removeRigidBody(x.body), false));
   }
