@@ -1,20 +1,25 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Checker Monke</title><meta name="description" content="A WebXR ape game: no legs, no joystick, just your arms and a checkered field.">
+<title>Checker Monke</title><meta name="description" content="A WebXR ape game: no legs, no joystick, just your arms and a misty forest.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'><path fill='%2394dc6a' d='M0 0h4v4H0z'/><path fill='%23379a35' d='M0 0h2v2H0zM2 2h2v2H2z'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800&display=swap">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js","rapier":"./vendor/rapier.es.js","./src/audio.js":"./src/audio.js?v=18","./src/avatar.js":"./src/avatar.js?v=18","./src/computer.js":"./src/computer.js?v=18","./src/flesh.js":"./src/flesh.js?v=18","./src/gore.js":"./src/gore.js?v=18","./src/items.js":"./src/items.js?v=18","./src/locomotion.js":"./src/locomotion.js?v=18","./src/physics.js":"./src/physics.js?v=18","./src/textures.js":"./src/textures.js?v=18","./src/ragdoll.js":"./src/ragdoll.js?v=18","./src/spawnmenu.js":"./src/spawnmenu.js?v=18","./src/doll.js":"./src/doll.js?v=18","./src/tongue.js":"./src/tongue.js?v=18","./src/npc.js":"./src/npc.js?v=18","./src/skin.js":"./src/skin.js?v=18","./src/injury.js":"./src/injury.js?v=18","./src/world.js":"./src/world.js?v=18"}}</script>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","rapier":"./vendor/rapier.es.js","./src/audio.js":"./src/audio.js?v=21","./src/avatar.js":"./src/avatar.js?v=21","./src/computer.js":"./src/computer.js?v=21","./src/flesh.js":"./src/flesh.js?v=21","./src/gore.js":"./src/gore.js?v=21","./src/items.js":"./src/items.js?v=21","./src/locomotion.js":"./src/locomotion.js?v=21","./src/physics.js":"./src/physics.js?v=21","./src/textures.js":"./src/textures.js?v=21","./src/ragdoll.js":"./src/ragdoll.js?v=21","./src/spawnmenu.js":"./src/spawnmenu.js?v=21","./src/doll.js":"./src/doll.js?v=21","./src/tongue.js":"./src/tongue.js?v=21","./src/skin.js":"./src/skin.js?v=21","./src/injury.js":"./src/injury.js?v=21","./src/signal.js":"./src/signal.js?v=21","./src/net.js":"./src/net.js?v=21","./src/sync.js":"./src/sync.js?v=21","./src/players.js":"./src/players.js?v=21","./src/lobby.js":"./src/lobby.js?v=21","./src/fight.js":"./src/fight.js?v=21","./src/voice.js":"./src/voice.js?v=21","./src/world.js":"./src/world.js?v=21","./src/ground.js":"./src/ground.js?v=21","./src/forest.js":"./src/forest.js?v=21","./src/forest-models.js":"./src/forest-models.js?v=21","./src/forest-view.js":"./src/forest-view.js?v=21"}}</script>
 <style>
-*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#9fd6ee;color:#17330f;font:700 17px/1.5 Nunito,"Trebuchet MS",sans-serif}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#c9d0d6;color:#17330f;font:700 17px/1.5 Nunito,"Trebuchet MS",sans-serif}
 #stage{position:fixed;inset:0}canvas{display:block;touch-action:none}
 #ui{position:fixed;left:clamp(20px,6vw,88px);top:50%;transform:translateY(-50%);width:min(400px,calc(100vw - 40px));transition:opacity .2s}
-h1{font:400 clamp(54px,8vw,96px)/.88 "Lilita One",Impact,sans-serif;color:#fff;margin:0 0 18px;text-shadow:0 5px 0 #246b22}
-p{margin:0 0 20px;max-width:34ch}
+h1{font:400 clamp(54px,8vw,96px)/.88 "Lilita One",Impact,sans-serif;color:#fff;margin:0 0 18px;text-shadow:0 5px 0 #246b22,0 8px 22px #0007}
+p{margin:0 0 20px;max-width:34ch}#tag,#note{color:#fff;text-shadow:0 1px 3px #000c,0 0 14px #0009}
 button{font:inherit;cursor:pointer;border:0;min-height:48px;border-radius:12px;padding:0 24px}
 button:focus-visible{outline:4px solid #fff;outline-offset:3px}
 #vr{background:#17330f;color:#fff;font-size:20px;min-height:60px;padding:0 34px}#vr:hover:enabled{background:#26551a}#vr:disabled{opacity:.6;cursor:default}
 #desk{background:#fff;color:#17330f}#desk:hover{background:#e6f9d8}
-.row{display:flex;gap:12px;flex-wrap:wrap}#note{min-height:1.5em;margin:12px 0}
+.plain{background:#fff;color:#17330f}.plain:hover:enabled{background:#e6f9d8}.dark{background:#17330f;color:#fff}.dark:hover:enabled{background:#26551a}button:disabled{opacity:.6;cursor:default}[hidden]{display:none!important}
+#ui{max-height:100vh;overflow:auto;padding:12px 4px}#ui.friends h1{font-size:44px;margin-bottom:14px;white-space:nowrap}#ui.friends #tag,#ui.friends #note{display:none}#mp{margin-top:12px}.card{margin-top:12px;padding:16px;border-radius:16px;background:#fffffff0;}.card .plain{background:#e6f9d8}.card .plain:hover:enabled{background:#d0f0ba}.card .row{margin:12px 0}.card .row button{flex:1;padding:0 12px;white-space:nowrap}
+.code{display:flex;gap:12px}.code input{flex:1;min-width:0;font:inherit;font-size:20px;padding:0 14px;min-height:48px;border:2px solid #17330f;border-radius:12px;color:#17330f;background:#fff}.code input:focus-visible{outline:4px solid #94dc6a}
+.card h2{font:400 20px/1.2 "Lilita One",Impact,sans-serif;margin:16px 0 6px}.card ul{list-style:none;margin:0;padding:0}.card li{display:flex;align-items:center;gap:10px;min-height:36px}.card li span{flex:1}.card li em{font-style:normal}.card li button{min-height:40px;padding:0 18px;margin:3px 0}.card li i{width:16px;height:16px;border-radius:50%}
+#mic{width:100%;margin-top:12px}.big{font:400 56px/1 "Lilita One",Impact,sans-serif;letter-spacing:.06em;margin-bottom:10px}.card .kind{margin:0 0 6px}.say{margin:8px 0 0}.say:empty{display:none}.bad{color:#a3200f}
+.row{display:flex;gap:12px;flex-wrap:wrap}#note{margin:12px 0 0}#note:empty{display:none}#who:empty,#micro:empty{display:none}
 #hud{position:fixed;inset:auto 0 0 0;padding:14px 18px;display:none;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap;color:#fff;background:#17330fd9;font-size:15px}
 #dot{display:none;position:fixed;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px #17330f99;pointer-events:none}body.aim #dot{display:block}
 #hud button{min-height:40px;background:#fff}
@@ -22,9 +27,9 @@ body[data-mode=desktop] #ui,body[data-mode=vr] #ui{opacity:0;pointer-events:none
 @media(max-width:760px){#ui{top:auto;bottom:20px;transform:none;left:20px}h1{font-size:52px;margin-bottom:10px}p{margin-bottom:12px}}
 </style></head><body>
 <div id="stage"></div>
-<main id="ui"><h1>Checker Monke</h1><p>No legs, no joystick. Slap the ground, push off, and swing your arms to run.</p>
+<main id="ui"><h1>Checker Monke</h1><p id="tag">No legs, no joystick. Slap the ground, push off, and swing your arms to run.</p>
 <div class="row"><button id="vr" disabled>Loading</button><button id="desk">Try on desktop</button></div>
-<div id="note" role="status"></div></main>
-<div id="dot"></div><div id="hud"><span>WASD move</span><span>Shift run</span><span>Space jump</span><span>V view</span><span>E grab</span><span>G spawn gun</span><span>B menu</span><span>1-5 pick</span><span>Click use / throw</span><button id="menu">Menu</button></div>
-<script type="module" src="./src/main.js?v=18"></script>
+<div id="note" role="status"></div><div id="mp"></div></main>
+<div id="dot"></div><div id="hud"><span id="who"></span><span id="micro"></span><span>WASD move</span><span>Shift run</span><span>Space jump</span><span>V view</span><span>E grab</span><span>G spawn gun</span><span>B menu</span><span>1-4 pick</span><span>Click punch / shoot / throw</span><span>R pump shotgun</span><button id="menu">Menu</button></div>
+<script type="module" src="./src/main.js?v=21"></script>
 </body></html>

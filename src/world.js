@@ -29,7 +29,7 @@ export function createWorld(scene, U, palette) {
   }
   // sign
   const c = document.createElement('canvas'); c.width = 1024; c.height = 256; const g = c.getContext('2d');
-  g.fillStyle = '#f4e4c1'; g.fillRect(0, 0, 1024, 256); g.fillStyle = '#3c2413'; g.textAlign = 'center'; g.font = '700 66px "Trebuchet MS", sans-serif'; g.fillText('Push off the ground to move', 512, 98); g.font = '600 50px "Trebuchet MS", sans-serif'; g.fillText('Change your color at the computer', 512, 188);
+  g.fillStyle = '#f4e4c1'; g.fillRect(0, 0, 1024, 256); g.fillStyle = '#3c2413'; g.textAlign = 'center'; g.font = '700 66px "Trebuchet MS", sans-serif'; g.fillText('Push off the ground to move', 512, 98); g.font = '600 50px "Trebuchet MS", sans-serif'; g.fillText('Colors and multiplayer: the computer', 512, 188);
   const st = new THREE.CanvasTexture(c); st.colorSpace = THREE.SRGBColorSpace; st.anisotropy = 4;
   const board = ex(rr(new THREE.Shape(), 1.0, .27, .04), .03, .01, wood); board.position.set(0, CY + H / 2 + .22, -.03); mirror.add(board);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(.94, .235), new THREE.MeshBasicMaterial({ map: st })); sign.position.set(0, CY + H / 2 + .22, .0115); mirror.add(sign);
@@ -51,9 +51,9 @@ export function createWorld(scene, U, palette) {
   const ready = createForestView(scene, map, U, { mirror: { matrix: refl.value, plane: new THREE.Vector4(n.x, 0, n.z, n.x * m.x + n.z * m.z), at: mirror.position, stencil: S } }).then(v => {
     view = v; glassSky.material = v.skyIn;
     // just before every picture, with the camera it is really taken with (both eyes at once in a headset)
-    scene.onBeforeRender = (_, __, cam) => {
+    scene.onBeforeRender = (gl, __, cam) => {
       eye.setFromMatrixPosition(cam.matrixWorld); wide = eye.distanceTo(mirror.position) < 14 && (eye.x - m.x) * n.x + (eye.z - m.z) * n.z > 0 && fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).intersectsSphere(ball);
-      v.reflection.visible = wide; glassSky.material = wide ? v.skyIn : farGlass; v.update(cam);
+      v.reflection.visible = wide; glassSky.material = wide ? v.skyIn : farGlass; v.light = v.modest || gl.xr.isPresenting; v.update(cam);
     };
   });
   return {

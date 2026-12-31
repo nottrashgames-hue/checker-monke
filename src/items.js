@@ -1,6 +1,6 @@
 // What the props look like, plus the spawn gun: its menu, aiming and stand.
 import * as THREE from 'three';
-import { KINDS, DEBRIS } from './physics.js';
+import { KINDS, PUMP, SLIDE } from './physics.js';
 import { ground } from './ground.js';
 import { createMenu, ITEMS as MENU, step } from './spawnmenu.js';
 import { createRagdolls } from './ragdoll.js';
@@ -37,38 +37,14 @@ class Build {
 }
 const cyl = (r0, r1, h, n = 20) => new THREE.CylinderGeometry(r0, r1, h, n), E = (x, y, z) => new THREE.Euler(x, y, z);
 
-function crateGeo() {
-  const b = new Build(), H = .2, R = Math.PI / 2; b.box([.172, .172, .172], [0, 0, 0], '#4a2c14', { vary: 0 });
-  for (const [ax, s] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]]) for (let i = 0; i < 4; i++) { // four boards a side
-    const t = -.117 + i * .078, h = [.155, .155, .155], p = [0, 0, 0]; h[ax] = .007; p[ax] = s * .181; const a = ax === 1 ? 2 : 1; h[a] = .0365; p[a] = t; b.box(h, p, '#c78a4a', { bevel: .003, vary: .2 });
-  }
-  const f = '#e0a562', c = H - .021, L = H - .042;
-  for (const x of [-c, c]) for (const z of [-c, c]) b.box([.021, H, .021], [x, 0, z], f, { bevel: .005 });
-  for (const y of [-c, c]) for (const s of [-c, c]) { b.box([L, .021, .021], [0, y, s], f, { bevel: .005 }); b.box([.021, .021, L], [s, y, 0], f, { bevel: .005 }); }
-  for (const s of [1, -1]) { b.box([.205, .019, .005], [0, 0, s * .192], f, { rot: E(0, 0, s * R / 2), bevel: .003 }); b.box([.005, .019, .205], [s * .192, 0, 0], f, { rot: E(s * R / 2, 0, 0), bevel: .003 }); }
-  for (const x of [-c, c]) for (const y of [-c, c]) for (const s of [1, -1]) { b.geo(cyl(.006, .006, .004, 8), [x, y, s * .2005], '#6b6f73', { rot: E(R, 0, 0) }); b.geo(cyl(.006, .006, .004, 8), [s * .2005, y, x], '#6b6f73', { rot: E(0, 0, R) }); }
-  return b.done();
-}
-function chairGeo() {
-  const b = new Build(), w = '#b9713a', l = '#d9954f';
-  b.box([.165, .017, .16], [0, 0, 0], l, { bevel: .009 }); b.box([.135, .008, .13], [0, .021, -.004], '#c8453b', { bevel: .007, plain: true, vary: 0 });
-  for (const x of [-.14, .14]) { for (const z of [-.135, .135]) b.box([.017, .145, .017], [x, -.16, z], w, { bevel: .005 }); b.box([.017, .165, .015], [x, .18, .14], w, { bevel: .005 }); b.box([.009, .012, .12], [x, -.205, 0], w); }
-  b.box([.125, .012, .009], [0, -.17, -.135], w); b.box([.125, .012, .009], [0, -.17, .135], w);
-  b.box([.13, .040, .009], [0, .285, .14], l, { bevel: .006 }); b.box([.13, .024, .008], [0, .20, .14], l, { bevel: .005 }); b.box([.13, .018, .008], [0, .125, .14], l, { bevel: .005 });
-  return b.done();
-}
-function barrelGeo() {
-  const b = new Build(), r = y => .155 + .030 * (1 - (y / .27) ** 2), N = 18, prof = []; for (let i = 0; i <= 10; i++) { const y = -.27 + .054 * i; prof.push(new THREE.Vector2(r(y) - .001, y)); }
-  const tone = Array.from({ length: N }, () => .82 + rnd() * .3), t = new THREE.Color();
-  b.geo(new THREE.LatheGeometry(prof, N * 3), [0, 0, 0], '#a9662f', { plain: false, paint: (u, k) => { const s = u * N, i = Math.floor(s) % N; return t.copy(k).multiplyScalar(tone[i] * (Math.floor(s * 3) % 3 ? 1 : .74)); } });
-  for (const y of [-.225, -.10, .10, .225]) b.geo(new THREE.LatheGeometry([[r(y - .016) - .004, y - .017], [r(y - .016) + .004, y - .016], [r(y + .016) + .004, y + .016], [r(y + .016) - .004, y + .017]].map(p => new THREE.Vector2(...p)), 36), [0, 0, 0], '#62686e');
-  for (const s of [1, -1]) { b.geo(new THREE.LatheGeometry((s > 0 ? [[.156, .27], [.140, .27], [.138, .252]] : [[.138, -.252], [.140, -.27], [.156, -.27]]).map(p => new THREE.Vector2(...p)), 36), [0, 0, 0], '#c07c3e'); b.geo(new THREE.CircleGeometry(.140, 36), [0, s * .253, 0], '#94582a', { rot: E(-s * Math.PI / 2, 0, 0) }); for (const x of [-.07, 0, .07]) b.box([.0025, .001, Math.sqrt(.137 ** 2 - x * x)], [x, s * .254, 0], '#4a2a12', { plain: true, vary: 0 }); }
-  b.geo(cyl(.016, .016, .012, 14), [.05, .257, .035], '#3b2210'); return b.done();
-}
+// spent cases: a red hull with a brass head from the shotgun, plain brass from the pistol
+const turned = prof => new THREE.LatheGeometry(prof.map(p => new THREE.Vector2(...p)), 18).rotateX(Math.PI / 2);
+const HULL = () => turned([[.0082, -.030], [.0093, -.029], [.0093, .010], [.0088, .010], [.0080, -.028]]), HEAD = () => turned([[.0094, .008], [.0096, .010], [.0096, .025], [.0104, .0255], [.0104, .028], [.0096, .0286], [.0028, .0286], [.0026, .0280], [.0001, .0280]]);
+const BRASS = () => turned([[.0050, -.0112], [.0057, -.0112], [.0060, .0074], [.0050, .0086], [.0061, .0094], [.0061, .0112], [.0056, .0116], [.0026, .0116], [.0024, .0112], [.0001, .0112]]);
 // the gun is sculpted by tools/sculpt.mjs
 export async function loadSculpts(names) { return Object.fromEntries(await Promise.all(names.map(async n => [n, await loadSculpt(n)]))); }
 async function loadSculpt(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=18`).then(r => r.json()), fetch(`assets/${name}.bin?v=18`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=21`).then(r => r.json()), fetch(`assets/${name}.bin?v=21`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
@@ -81,23 +57,30 @@ function gunMaterial(m = new THREE.MeshPhongMaterial({ vertexColors: true, shini
       .replace('#include <color_fragment>', 'vec3 paint=pow(vColor.rgb,vec3(2.2)); diffuseColor.rgb*=paint*mix(.28,1.,vG.x)*(1.-vG.z*.7);')
       .replace('#include <specularmap_fragment>', 'float specularStrength=vG.y*vG.x;')
       .replace('#include <opaque_fragment>', `vec3 vd=normalize(vViewPosition), rd=reflect(-vd,normal); float up=dot(rd,normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz)), fr=.05+.6*pow(1.-max(dot(normal,vd),0.),4.);
-        vec3 env=mix(vec3(.10,.24,.07),mix(vec3(.80,.90,.95),vec3(.22,.48,.85),smoothstep(.1,.9,up)),smoothstep(-.06,.06,up));
+        vec3 env=mix(vec3(.19,.14,.09),mix(vec3(.80,.84,.88),vec3(.55,.62,.72),smoothstep(.1,.9,up)),smoothstep(-.06,.06,up));
         outgoingLight+=env*fr*vG.y*vG.x*.75; outgoingLight+=paint*vG.z*uGlow; \n#include <opaque_fragment>`);
   }; m.customProgramCacheKey = () => 'gun'; return m;
 }
-const debrisGeo = kind => {
-  const [x, y, z] = DEBRIS[kind], b = new Build(), one = (c, o) => b.box([x, y, z], [0, 0, 0], c, o).done();
-  if (kind === 'plank') return one('#c78a4a', { bevel: .003 }); if (kind === 'batten') return one('#e0a562', { bevel: .003 }); if (kind === 'leg' || kind === 'post') return one('#b9713a', { bevel: .005 }); if (kind === 'slat') return one('#d9954f', { bevel: .005 });
-  if (kind === 'seat') return b.box([x, y, z], [0, 0, 0], '#d9954f', { bevel: .006 }).box([x * .8, .008, z * .82], [0, .021, 0], '#c8453b', { bevel: .006, plain: true, vary: 0 }).done();
-  if (kind === 'lid') return b.geo(new THREE.CylinderGeometry(z, z, y * 2, 20, 1, false, 0, Math.PI), [-x, 0, 0], '#94582a').box([.003, y, z], [-x, 0, 0], '#c07c3e', { bevel: .001 }).done();
-  if (kind === 'hoop') return b.geo(new THREE.LatheGeometry([[x - .005, -y], [x, -y], [x + .002, 0], [x, y], [x - .005, y], [x - .004, 0], [x - .005, -y]].map(p => new THREE.Vector2(...p)), 32), [0, 0, 0], '#62686e').done();
-  if (kind === 'stave' || kind === 'shard') { // a bowed board; the short one is snapped off
-    const n = 8; for (let i = 0; i < n; i++) { const t = (i + .5) / n * 2 - 1, bow = .012 * (1 - t * t) - .006, slope = -.024 * t / y; b.box([x * (1 - .12 * t * t), y / n * 1.04, .007], [0, t * y, bow], '#a9662f', { rot: E(slope, 0, 0), bevel: .0008, vary: .03 }); }
-    if (kind === 'shard') for (const [px, h] of [[-.018, .03], [-.003, .05], [.013, .022]]) b.box([.007, h, .006], [px, y + h * .5, -.007], '#d39a5c', { bevel: .002 }); return b.done();
-  }
-  const s = new THREE.Shape([[-x, -z], [x * .45, -z], [x * .95, -z * .62], [x * .3, -z * .35], [x * 1.05, 0], [x * .4, z * .3], [x * .8, z * .62], [x * .5, z], [-x, z]].map(p => new THREE.Vector2(...p)));
-  return b.geo(new THREE.ExtrudeGeometry(s, { depth: y * 2, bevelEnabled: false }).translate(0, 0, -y), [0, 0, 0], '#cf9352', { rot: E(Math.PI / 2, 0, 0) }).done();
-};
+/* ---- the real guns: modelled, textured and baked in Blender by tools/guns.py ---- */
+export async function loadGuns(renderer) {
+  const V = '?v=21', tex = new THREE.TextureLoader(), env = daylight(renderer), T = { Float32Array, Int8Array, Uint16Array, Uint32Array };
+  return Object.fromEntries(await Promise.all(['shotgun', 'pistol'].map(async name => {
+    const [L, buf, color, normal, orm] = await Promise.all([fetch(`assets/${name}.json${V}`).then(r => r.json()), fetch(`assets/${name}.bin${V}`).then(r => r.arrayBuffer()), ...['color', 'normal', 'orm'].map(k => tex.loadAsync(`assets/${name}_${k}.webp${V}`))]); color.colorSpace = THREE.SRGBColorSpace; for (const t of [color, normal, orm]) t.anisotropy = 8;
+    const geo = {}; for (const k in L) { const [piece, what] = k.split('.'), l = L[k], a = new T[l.t](buf, l.o, l.n), g = geo[piece] ??= new THREE.BufferGeometry(); if (what === 'index') g.setIndex(new THREE.BufferAttribute(a, 1)); else if (what === 'normal') g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(a, 4), 3, 0, true)); else g.setAttribute(what, new THREE.BufferAttribute(a, { position: 3, tangent: 4, uv: 2 }[what], what !== 'position')); }
+    return [name, { geo, make: () => real(new THREE.MeshStandardMaterial({ map: color, normalMap: normal, aoMap: orm, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1, envMap: env, envMapIntensity: 1.15 })) }];
+  })).then(async e => [...e, ['env', env]]));
+}
+// bright glints roll off softly instead of turning into flat white
+const real = m => { m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight*=.92; outgoingLight=mix(outgoingLight, .72+.28*(1.-exp(-(outgoingLight-.72)/.28)), step(.72,outgoingLight));\n#include <opaque_fragment>'); }; m.customProgramCacheKey = () => 'real'; return m; };
+// what the steel reflects: a bright misty sky with a paler patch where the sun is, dark trunks all round and dead leaves below, drawn once
+function daylight(renderer) {
+  const s = new THREE.Scene(), m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, vertexShader: 'varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: `varying vec3 d;
+    float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5); } float n(vec2 p){ vec2 i=floor(p), f=fract(p); f*=f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
+    void main(){ vec3 v=normalize(d), sun=normalize(vec3(.42,.78,.42)); float a=max(dot(v,sun),0.), az=atan(v.z,v.x), up=v.y; vec3 sky=mix(vec3(.72,.76,.80),vec3(.58,.64,.72),pow(max(up,0.),.6))+vec3(.95,.93,.88)*(pow(a,30.)*2.2+pow(a,5.)*.35);
+      float trunks=smoothstep(.50,.62,n(vec2(az*9.,3.)))*smoothstep(.75,.1,up), twigs=smoothstep(.45,.8,n(vec2(az*22.,up*16.)))*smoothstep(.95,.2,up)*.55; sky*=1.-max(trunks*.72,twigs);
+      vec2 q=v.xz/(-min(v.y,0.)+.05)*3.; vec3 leaves=mix(vec3(.13,.09,.06),vec3(.36,.26,.17),n(q*2.)*.6+n(q*5.)*.4); vec3 c=mix(leaves,sky,smoothstep(-.10,.05,up)); gl_FragColor=vec4(c,1.); }` });
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), m)); const p = new THREE.PMREMGenerator(renderer), t = p.fromScene(s, .01, .1, 100).texture; p.dispose(); m.dispose(); return t;
+}
 function woodTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#e9e9e9'; g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 260; i++) { const y = rnd() * 256, v = Math.round(150 + rnd() * 105), A = 1 + rnd() * 3, f = Math.PI * 2 / 256 * (1 + Math.floor(rnd() * 2)), p = rnd() * 6; g.strokeStyle = `rgba(${v},${v},${v},.34)`; g.lineWidth = .6 + rnd() * 1.8; for (const o of [-256, 0, 256]) { g.beginPath(); for (let x = 0; x <= 256; x += 16) g.lineTo(x, y + o + Math.sin(x * f + p) * A); g.stroke(); } }
@@ -105,27 +88,24 @@ function woodTexture() {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+function joined(...list) { const pos = [], nor = [], idx = []; for (const [g, at] of list) { const p = g.attributes.position, n = g.attributes.normal, o = pos.length / 3; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i) + (at?.x ?? 0), p.getY(i) + (at?.y ?? 0), p.getZ(i) + (at?.z ?? 0)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); } for (const i of g.index.array) idx.push(i + o); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); return g; }
+
 /* ---------- everything on screen ---------- */
 const APPEAR = .55; // seconds a spawned thing takes to materialise
-export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpts, flesh, avatar, U, palette }) {
+export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpts, guns, flesh, avatar, U, palette }) {
   const map = woodTexture(), refl = new THREE.Group(); refl.matrixAutoUpdate = false; refl.matrix.copy(reflMatrix); scene.add(refl);
-  const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true }), fadeMat = new THREE.MeshLambertMaterial({ map, vertexColors: true, transparent: true });
-  // spawned things are printed from the bottom up behind a bright scan line
-  const appears = m => { m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFade; varying float vScan; varying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL=position; vScan=aFade;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vScan; varying vec3 vL;').replace('#include <opaque_fragment>', `if(vScan<1.){ float line=mix(-.34,.40,vScan)-vL.y+.010*sin(vL.x*70.)*sin(vL.z*70.+vScan*30.); vec3 cell=abs(fract(vL*26.)-.5);
-      if(line<0. && (line<-.13 || max(cell.x,max(cell.y,cell.z))<.44)) discard; vec3 hot=vec3(.10,.85,1.); outgoingLight=line<0.?hot*1.1:mix(outgoingLight,hot*1.5+.35,exp(-line*26.)); }\n#include <opaque_fragment>`); }; m.customProgramCacheKey = () => 'appear'; return m; };
-  const solid = appears(new THREE.MeshLambertMaterial({ map, vertexColors: true }));
+  const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true });
   const fades = m => { m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFade; varying float vFade;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade=aFade;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFade;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a*=vFade;'); }; m.customProgramCacheKey = () => 'fade' + m.type; return m; };
-  fades(fadeMat);
-  const gunMat = gunMaterial();
+  const gunMat = gunMaterial(), shotMat = guns.shotgun.make(), pistolMat = guns.pistol.make(), metal = real(new THREE.MeshStandardMaterial({ color: 0xc79a45, metalness: 1, roughness: .26, envMap: guns.env, side: THREE.DoubleSide })), hull = real(new THREE.MeshStandardMaterial({ color: 0x9c1510, metalness: 0, roughness: .42, envMap: guns.env, side: THREE.DoubleSide }));
   // one instanced mesh per kind and its mirror image, which shares the same matrices
   const batch = (geo, m, n, fade, twin) => {
     if (fade) geo.setAttribute('aFade', new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1), 1).setUsage(THREE.DynamicDrawUsage));
     const I = new THREE.InstancedMesh(geo, m, n); I.count = 0; I.frustumCulled = false; I.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(I);
-    const rm = twin ?? Object.assign(m.clone(), stencil); if (twin); else if (m === solid) appears(rm); else if (m === gunMat) gunMaterial(rm); else if (fade) fades(rm); const R = new THREE.InstancedMesh(geo, rm, 1); R.instanceMatrix = I.instanceMatrix; R.count = 0; R.frustumCulled = false; R.renderOrder = m.transparent ? 12.5 : 12; refl.add(R); return { I, R, fade: geo.attributes.aFade };
+    const rm = twin ?? Object.assign(m.clone(), stencil); if (twin); else if (m === gunMat) gunMaterial(rm); else if (m.isMeshStandardMaterial) real(rm); else if (fade) fades(rm); const R = new THREE.InstancedMesh(geo, rm, 1); R.instanceMatrix = I.instanceMatrix; R.count = 0; R.frustumCulled = false; R.renderOrder = m.transparent ? 12.5 : 12; refl.add(R); return { I, R, fade: geo.attributes.aFade };
   };
-  const geos = { crate: crateGeo(), chair: chairGeo(), barrel: barrelGeo(), gun: sculpts.gun };
-  const B = {}; for (const k in geos) B[k] = k === 'gun' ? batch(geos[k], gunMat, 1) : batch(geos[k], solid, 32, true); for (const k in DEBRIS) B[k] = batch(debrisGeo(k), fadeMat, 120, true);
-  const hc = document.createElement('canvas'); hc.width = hc.height = 64; const hx = hc.getContext('2d'), hg = hx.createRadialGradient(32, 32, 4, 32, 32, 32); hg.addColorStop(0, 'rgba(6,20,8,.72)'); hg.addColorStop(.45, 'rgba(6,20,8,.5)'); hg.addColorStop(1, 'rgba(6,20,8,0)'); hx.fillStyle = hg; hx.fillRect(0, 0, 64, 64);
+  const geos = { gun: sculpts.gun, shotgun: joined([guns.shotgun.geo.body], [guns.shotgun.geo.pump, PUMP.at]), pistol: joined([guns.pistol.geo.body], [guns.pistol.geo.slide]) }; // whole ones, for the aim preview
+  const B = { gun: batch(sculpts.gun, gunMat, 8), shotgun: batch(guns.shotgun.geo.body, shotMat, 24), pump: batch(guns.shotgun.geo.pump, shotMat, 24), pistol: batch(guns.pistol.geo.body, pistolMat, 24), slide: batch(guns.pistol.geo.slide, pistolMat, 24), hull: batch(HULL(), hull, 60), head: batch(HEAD(), metal, 60), brass: batch(BRASS(), metal, 60) };
+  const hc = document.createElement('canvas'); hc.width = hc.height = 64; const hx = hc.getContext('2d'), hg = hx.createRadialGradient(32, 32, 4, 32, 32, 32); hg.addColorStop(0, 'rgba(16,11,7,.72)'); hg.addColorStop(.45, 'rgba(16,11,7,.5)'); hg.addColorStop(1, 'rgba(16,11,7,0)'); hx.fillStyle = hg; hx.fillRect(0, 0, 64, 64);
   const shadows = batch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(hc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 72, true); fades(shadows.I.material); shadows.I.renderOrder = 1; shadows.R.renderOrder = 12.1;
 
   /* spawn effect: sparks, rings on the ground and soft glows, all pooled */
@@ -147,7 +127,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
       const x = live[i]; if (x.wait > 0) { x.wait -= dt; continue; } x.age = (x.age ?? 0) + dt; const t = x.age / x.life; if (t >= 1) { live.splice(i, 1); continue; }
       if (x.c) { x.t += x.w * dt; x.pos.set(x.c.x + Math.cos(x.t) * x.r, x.c.y + x.age * x.up, x.c.z + Math.sin(x.t) * x.r); } else if (x.vel) { if (x.g) x.vel.y -= x.g * dt; x.pos.addScaledVector(x.vel, dt); }
       const b = FX[x.k], n = b.n; if (n >= b.fade.count) continue; b.n++; const e = 1 - (1 - t) ** 3, s = x.s1 ? x.s + (x.s1 - x.s) * e : x.s * (1 - t * .7); fs.setScalar(s); fq.identity();
-      if (x.k === 'glow') fq.setFromRotationMatrix(m4.lookAt(head, x.pos, UP)); else if (x.dir) { fq.setFromUnitVectors(UP, x.dir); fs.y *= x.long; }
+      if (x.k === 'glow' || x.k === 'flash' || x.k === 'blaze') fq.setFromRotationMatrix(m4.lookAt(head, x.pos, UP)); else if (x.dir && x.k !== 'flash') { fq.setFromUnitVectors(UP, x.dir); fs.y *= x.long; }
       b.I.setMatrixAt(n, m4.compose(x.pos, fq, fs)); b.fade.setX(n, (x.a ?? 1) * (1 - t) ** (x.k === 'spark' ? .6 : 1.3));
     }
     for (const k in FX) { const b = FX[k]; b.I.count = b.R.count = b.n; b.I.instanceMatrix.needsUpdate = b.fade.needsUpdate = true; }
@@ -161,18 +141,22 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
   const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.anisotropy = 4; const plate = new THREE.Mesh(new THREE.PlaneGeometry(.27, .152), new THREE.MeshBasicMaterial({ map: st })); plate.position.copy(new V3(0, .300, .112).applyQuaternion(sq).add(sp)); plate.quaternion.copy(sq).multiply(new Q().setFromEuler(E(-.35, 0, 0))); scene.add(plate);
   const home = { pos: new V3(-.005, .505, 0).applyQuaternion(sq).add(sp), q: sq.clone().multiply(new Q().setFromAxisAngle(UP, Math.PI / 2)) };
 
-  const injury = createInjuries({ avatar, flesh }), dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR, flesh, injury }); geos.doll = dolls.ghost; geos.stander = geos.wanderer = dolls.standing.g;
+  const injury = createInjuries({ avatar, flesh, U }), dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR, flesh, injury }); geos.doll = dolls.ghost;
   const gore = createGore(scene, { refl, stencil, batch, flesh, sculpts, U, injury }); injury.start(dolls, gore.spill, (...x) => gore.onWet?.(...x));
-  const menuUi = createMenu(geos, mat, { doll: dolls.mini(null, 2), stander: dolls.mini(dolls.standing.skel, 1), wanderer: dolls.mini(dolls.standing.skel, 0) }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
+  function miniGun([a], [b, at], mat, back, up = 0) { const G = new THREE.Group(), t = new THREE.Group(), m = new THREE.Mesh(a, mat), k = new THREE.Mesh(b, mat); if (at) k.position.copy(at); t.add(m, k); t.position.set(0, up, back); G.add(t); return G; }
+  const flashTex = dot(x => { x.translate(64, 64); for (let i = 0; i < 9; i++) { x.rotate(.7); const g = x.createLinearGradient(0, 0, 62, 0); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.beginPath(); x.moveTo(0, -9); x.lineTo(i % 2 ? 40 : 62, 0); x.lineTo(0, 9); x.fill(); } }), hot = { flash: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: flashTex, color: 0xffc46a })), 16, true), blaze: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: FX.glow.I.material.map, color: 0xff9a3c })), 8, true), streak: batch(new THREE.OctahedronGeometry(1, 0), add(new THREE.MeshBasicMaterial({ color: 0xffd9a0 })), 120, true) }; for (const k in hot) { FX[k] = hot[k]; FX[k].I.renderOrder = 5; FX[k].n = 0; }
+  const shells = [];
+  const menuUi = createMenu(geos, mat, { doll: dolls.mini(2), shotgun: miniGun([guns.shotgun.geo.body], [guns.shotgun.geo.pump, PUMP.at], shotMat, .11), pistol: miniGun([guns.pistol.geo.body], [guns.pistol.geo.slide], pistolMat, .04, .018) }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
   /* aim preview */
   const holo = { uT: { value: 0 } }, shine = (vs, fs, side) => new THREE.ShaderMaterial({ uniforms: holo, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side, vertexShader: `varying vec3 vL,vN,vV; void main(){vL=position;vec4 e=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vV=-e.xyz;${vs}gl_Position=projectionMatrix*e;}`, fragmentShader: `uniform float uT; varying vec3 vL,vN,vV; void main(){${fs}\n#include <colorspace_fragment>\n}` });
-  const ghost = new THREE.Mesh(geos.crate, shine('', 'float f=pow(1.-abs(dot(normalize(vN),normalize(vV))),2.), l=smoothstep(.55,.9,fract(vL.y*22.-uT*.7)); gl_FragColor=vec4(.08,.62,.85,.10+f*.55+l*.16);', THREE.FrontSide)); ghost.visible = false; ghost.renderOrder = 14; scene.add(ghost);
+  const ghost = new THREE.Mesh(geos.shotgun, shine('', 'float f=pow(1.-abs(dot(normalize(vN),normalize(vV))),2.), l=smoothstep(.55,.9,fract(vL.y*22.-uT*.7)); gl_FragColor=vec4(.08,.62,.85,.10+f*.55+l*.16);', THREE.FrontSide)); ghost.visible = false; ghost.renderOrder = 14; scene.add(ghost);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(.0016, .0026, 1, 8, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -.5), shine('', 'float d=-vL.z; gl_FragColor=vec4(.12,.78,1.,(.25+.55*smoothstep(.6,1.,fract(d*6.-uT*2.2)))*(1.-d*.45));', THREE.DoubleSide)); beam.visible = false; beam.renderOrder = 14; scene.add(beam);
 
   const m4 = new M4(), one = new V3(1, 1, 1), t1 = new V3(), t2 = new V3(), dir = new V3(); let gun = null, lost = 0, T = 0, charge = 0;
   const api = {
-    sel: 0, open: false, menu, home, live, APPEAR, gore, flesh, injury, dolls, onSelect: null, get gun() { return gun; },
-    reset() { physics.reset(); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); api.open = false; live.length = 0; },
+    sel: 0, open: false, menu, home, live, APPEAR, gore, flesh, injury, dolls, onSelect: null, mayClear: () => true, guests: [], get gun() { return gun; },
+    // `keep`: the props are shared with other players, so only what is in your hands goes
+    reset(keep) { if (keep) { physics.release(0); physics.release(1); if (gun) physics.remove(gun); } else physics.reset(); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); api.open = false; live.length = 0; },
     side() { return physics.holds.findIndex(h => h?.prop === gun); }, // which hand has the gun, or -1
     select(i) { i = (i + MENU.length) % MENU.length; if (i === api.sel) return; api.sel = i; api.onSelect?.(); },
     move(dx, dy) { api.select(step(api.sel, dx, dy)); },
@@ -184,8 +168,19 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
     },
     fire(head) { const t = api.target(head); charge = 1;
       gun.body.applyImpulseAtPoint(t2.set(0, .5, 1).applyQuaternion(gun.q).multiplyScalar(.16), t.from, true); // a little kick
-      if (t.kind === 'clear') { let n = 0; for (const p of physics.things) if (!physics.isHeld(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }); gore.clean(); physics.clear(); return 'clear'; }
+      if (t.kind === 'clear') { let n = 0; for (const p of physics.things) if (!physics.isHeld(p) && api.mayClear(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }); gore.clean(); physics.clear(api.mayClear); return 'clear'; }
       const p = physics.spawn(t.kind, t.pos, t.q); p.fresh = true; effect(t.from, t.pos, KINDS[t.kind].bottom); return t.kind; },
+    // something another player made
+    arrive(p, from) { p.fresh = true; effect(from ?? p.pos.clone().add(t2.set(0, .6, 0)), p.pos.clone(), p.K.bottom); },
+    // a gun goes off: flame, sparks, and where every pellet went. `size` is 1 for the shotgun
+    bang(from, dir, ends, size = 1) {
+      live.push({ k: 'flash', pos: from.clone().addScaledVector(dir, .015), life: .055, s: .15 * size, s1: .22 * size }, { k: 'blaze', pos: from.clone().addScaledVector(dir, .06), life: .10, s: .26 * size, s1: .40 * size, a: .7 });
+      for (let i = 0; i < 14 * size; i++) live.push({ k: 'streak', pos: from.clone(), vel: dir.clone().multiplyScalar(2 + Math.random() * 5).add(new V3(R1(), R1(), R1()).multiplyScalar(1.1)), g: 4, life: .10 + Math.random() * .22, s: .004 });
+      for (const e of ends) { const path = e.clone().sub(from), L = path.length(), d = path.clone().normalize(); live.push({ k: 'streak', pos: from.clone().addScaledVector(d, Math.min(L * .5, .5)), vel: d.clone().multiplyScalar(Math.max(0, L - .6) / .07), life: .07, s: .0035, dir: d, long: 60 }); }
+      if (live.length > 400) live.splice(0, live.length - 400);
+    },
+    puff(at, normal) { for (let i = 0; i < 4; i++) live.push({ k: 'streak', pos: at.clone(), vel: normal.clone().multiplyScalar(.8 + Math.random()).add(new V3(R1(), R1(), R1()).multiplyScalar(.7)), g: 6, life: .12 + Math.random() * .15, s: .003 }); },
+    eject(p) { if (shells.length > 50) shells.shift(); const q = p.q, side = new V3(1, .55, .25).applyQuaternion(q); shells.push({ kind: p.kind, pos: p.K.arm.port.clone().applyQuaternion(q).add(p.pos), q: q.clone(), vel: side.multiplyScalar(1.3 + Math.random() * .5).add(p.vel), spin: new V3(R1(), R1(), R1()).multiplyScalar(18), age: 0, hits: 0 }); },
     // the free hand can poke a menu row
     poke(tip) { const i = menuUi.poke(tip); if (i < 0) return false; if (i === api.sel) api.onSelect?.(); else api.select(i); return true; },
     update(dt, head) {
@@ -193,9 +188,10 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
       if (s < 0) { lost = !gun.body.isFixed() && gun.pos.distanceTo(head) > 7 ? lost + dt : 0; if (lost > 1.5 || gun.pos.y < ground.at(gun.pos.x, gun.pos.z) - 1) { physics.remove(gun); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); lost = 0; } } // a gun left behind goes back to its stand
       const place = (k, pos, q, size, fade) => { const b = B[k], i = n[k]++; if (i >= b.I.instanceMatrix.count) return; b.I.setMatrixAt(i, m4.compose(pos, q, one.setScalar(size))); if (b.fade) b.fade.setX(i, fade); };
       const shade = (p, r, y, fade = 1) => { if (sh >= 72) return; const G = ground.at(p.x, p.z), h = Math.max(0, p.y - y - G), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, G + .012 + sh * .00002, p.z), ground.tilt(p.x, p.z, t0), one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
-      for (const p of physics.props) { if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.doll.parts[0].born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); shade(p.pos, { crate: .74, chair: .66, barrel: .66, gun: .24 }[p.kind], p.K.bottom, a); }
+      for (const p of physics.props) { if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.doll.parts[0].born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); if (p.arm) place(p.K.arm.auto ? 'slide' : 'pump', (p.K.arm.auto ? t2.set(0, 0, Math.min(1, p.arm.slide) * SLIDE) : t2.copy(PUMP.at).setZ(PUMP.at.z + p.arm.slide * PUMP.travel)).applyQuaternion(p.q).add(p.pos), p.q, 1 + bump * .05, a); shade(p.pos, { gun: .24, shotgun: .5, pistol: .22 }[p.kind], p.K.bottom, a); }
+      for (const x of api.guests) { shade(x.head, .56, .47); if (x.gun) { place('gun', x.gun.pos, x.gun.q, 1); shade(x.gun.pos, .24, .10); } } // the other players' own shadows and spawn guns
+      for (let i = shells.length - 1; i >= 0; i--) { const s = shells[i]; if ((s.age += dt) > 12) { shells.splice(i, 1); continue; } if (s.hits < 4) { s.vel.y -= 9.8 * dt; s.pos.addScaledVector(s.vel, dt); fq.setFromAxisAngle(t2.copy(s.spin).normalize(), s.spin.length() * dt); s.q.premultiply(fq); const low = ground.at(s.pos.x, s.pos.z) + .010; if (s.pos.y < low) { s.pos.y = low; s.hits++; api.onShell?.(s.pos, -s.vel.y); s.vel.y *= -.35; s.vel.x *= .6; s.vel.z *= .6; s.spin.multiplyScalar(.5); if (s.hits > 3) { const d = t2.set(0, 0, 1).applyQuaternion(s.q).setY(0); s.q.setFromUnitVectors(new V3(0, 0, 1), d.lengthSq() > .001 ? d.normalize() : d.set(1, 0, 0)); } } } const size = Math.min(1, 12 - s.age); for (const k of s.kind === 'pistol' ? ['brass'] : ['hull', 'head']) place(k, s.pos, s.q, size); }
       runFx(dt, head); dolls.update(physics); gore.update(dt, physics);
-      for (const x of physics.debris) place(x.kind, x.pos, x.q, 1, x.fade);
       for (const k in B) { const b = B[k]; b.I.count = b.R.count = Math.min(n[k], b.I.instanceMatrix.count); b.I.instanceMatrix.needsUpdate = true; if (b.fade) b.fade.needsUpdate = true; }
       shadows.I.count = shadows.R.count = sh; shadows.I.instanceMatrix.needsUpdate = shadows.fade.needsUpdate = true;
 

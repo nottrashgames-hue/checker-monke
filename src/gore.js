@@ -68,7 +68,23 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
   const dangle = (w, c, r, len, flat = 1, at) => { const a = R() * 6.28, d = .012 + R() * .018, la = at ?? [Math.cos(a) * d, .004, Math.sin(a) * d], p = out(w, ...la, new V3()), tip = out(w, la[0] * 1.2, la[1] + len / w.size, la[2] * 1.2, new V3()), pts = Array.from({ length: NODES }, (_, i) => p.clone().lerp(tip, i / 4)); strands.push({ doll: w.doll, j: w.j, a: w, la, b: null, kind: 'tube', c, flat, r, pts, old: pts.map(x => x.clone()), len, still: 0, energy: 1 }); };
   return {
     onWet: null, // (what, position, strength): spurts and splats, for the sound
-    gibs, strands, blood, stains, wounds, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
+    gibs, strands, blood, stains, wounds, 
+    // Shot. hits: [{ no, rest, dir }], where in the rest pose and which way it was flying (world). Ragdolls and players alike
+    shot(doll, hits, quiet = false) {
+      const by = new Map(); for (const h of hits) if (doll.parts[h.no]) by.set(h.no, [...by.get(h.no) ?? [], h]);
+      for (const [no, L] of by) {
+        const p = doll.parts[no], n = L.length, big = n > 3, mid = L.reduce((s, h) => s.add(h.rest), new V3()).divideScalar(n), dir = L.reduce((s, h) => s.add(h.dir), new V3()).normalize(); let c = big ? injury.pellet(p, mid, true, quiet) : null; for (const h of L.slice(0, big ? 3 : 4)) { const k = injury.pellet(p, h.rest, false, quiet); c ??= k; } if (!c) continue;
+        const r0 = DOLL.parts[no].r0.clone().invert(), pos = c.p.clone().sub(DOLL.parts[no].c).applyQuaternion(r0), up = c.n.clone().applyQuaternion(r0).normalize(); if (wounds.length > 40) wounds.shift(); const w = nick(doll, null, p, 0, pos, up, big ? .034 : .018, { jet: big ? 1.3 : .5, bleed: quiet ? .3 : big ? 1 : .6, age: quiet ? 12 : 0 });
+        for (let i = 0; i < (big ? 9 : 2); i++) { const a = i * .9 + R(), d = big ? .012 + R() * .014 : .006; dangle(w, i % 3 ? COL.meat() : R() < .5 ? COL.sinew() : COL.fat(), .0018 + R() * .0026, .014 + R() * (big ? .040 : .015), 1, [Math.cos(a) * d, .002, Math.sin(a) * d]); }
+        if (quiet) { const b = big && injury.through(p, mid, dir); if (b) injury.pellet(p, b, true, true); continue; } burst(w, 14 + n * 12, 1.6 + n * .16); fling(w, Math.min(9, Math.ceil(n * .9)));
+        const back = big && injury.through(p, mid, dir); if (back) injury.pellet(p, back, true, false);
+        const far = out(w, 0, 0, 0, new V3()).addScaledVector(dir, no > 1 ? .09 : .22); for (let i = 0; i < 8 + n * 14; i++) spill(t1.copy(far).add(t2.set(R1(), R1(), R1()).multiplyScalar(.03)), t2.copy(dir).multiplyScalar(1.5 + R() * 5).add(one.set(R1(), R1() + .5, R1()).multiplyScalar(1.1)), .0016 + R() * R() * .0065, doll); // and out of the other side
+        this.onWet?.('spurt', p.pos, 1);
+      }
+    },
+    // a mouthful of blood from a punch
+    spit(p, at, dir, power) { for (let i = 0; i < 6 + power * 26; i++) spill(t1.copy(at), t2.copy(dir).multiplyScalar(.6 + R() * 2.2 * power).add(one.set(R1(), R1() + .7, R1()).multiplyScalar(.7)), .0014 + R() * R() * .004, p.doll); },
+    clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
     event(what, doll, j) {
       if (what === 'break') { // the jagged end of the upper half stands out through the skin
         const o = j.out, tilt = o.clone().multiplyScalar(.86).add(t2.set(0, .52, 0)).normalize(), w = nick(doll, j, j.a, 0, o.clone().multiplyScalar(.043).add(t2.set(0, .010, 0)), o, .028, { bone: ['shaft', 1.38], bq: new Q().setFromUnitVectors(UP, tilt), bpos: o.clone().multiplyScalar(.030) }); injury.hole(j); burst(w, 60, 2.2); fling(w, 4);
