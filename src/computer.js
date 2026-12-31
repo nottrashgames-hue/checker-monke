@@ -27,7 +27,7 @@ export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatr
   const row = (r, list, on) => list.forEach((k, i) => { const w = W / list.length; keys.push({ ...k, on, x: -W / 2 + w * (i + .5), y: (1.5 - r) * PITCH, hw: w / 2 - .004, hh: PITCH / 2 - .004, down: 0, lit: 0, shown: -1 }); });
   row(0, palette.map((p, i) => ({ act: ['preset', i], bg: p[1], bg2: p[2] })), 0);
   const go = (label, page) => ({ act: ['page', page], label, bg: '#17330f', ink: '#9dffb0' }), act = (label, what, bg) => ({ act: ['lobby', what], label, bg, ink: '#fff' });
-  row(0, [act('HOST PUBLIC', 'public', '#c65310'), act('HOST PRIVATE', 'private', '#7a4ac2'), act('NEXT LOBBY', 'next', '#2f62d8')], 1);
+  row(0, [act('HOST PUBLIC', 'public', '#c65310'), act('HOST PRIVATE', 'private', '#7a4ac2'), act('NEXT LOBBY', 'next', '#2f62d8'), act('MIC', 'mic', '#17330f')], 1);
   row(1, [act('JOIN', 'join', '#2f9a3c'), act('LEAVE', 'leave', '#d8382f'), act('ERASE', 'erase', '#5c6b73'), go('COLORS', 0)], 1);
   row(1, [['RED', '#d8382f'], ['GREEN', '#2f9a3c'], ['BLUE', '#2f62d8']].map(([label, bg], i) => ({ act: ['channel', i], label, bg, ink: '#fff' })).concat(go('PLAY', 1)), 0);
   for (const r of [0, 1]) row(2 + r, [1, 2, 3, 4, 5].map(d => (d + r * 5) % 10).map(d => ({ act: ['digit', d], label: '' + d, bg: '#fbf6e9', ink: '#22302a' })));
@@ -77,14 +77,14 @@ export function createComputer(scene, { x, z, yaw, wood, dark, stencil, reflMatr
     const mono = (w, n) => g.font = `${w} ${n}px "Roboto Mono","DejaVu Sans Mono",Menlo,Consolas,monospace`, say = (t, x, y, n, c, align = 'left', w = 700) => { mono(w, n); g.fillStyle = c; g.textAlign = align; g.fillText(t, x, y, 912 - (align === 'left' ? x - 48 : 0)); };
     g.fillStyle = '#0d1f16'; g.fillRect(0, 0, 960, 640); g.textBaseline = 'middle'; say('PLAY TOGETHER', 48, 72, 62, '#9dffb0'); g.fillStyle = '#2d6a41'; g.fillRect(48, 120, 864, 4); g.fillRect(48, 534, 864, 4);
     if (l.code) {
-      say(l.open ? 'PUBLIC LOBBY' : 'PRIVATE LOBBY', 48, 168, 36, '#5fbf78'); say(l.code, 48, 240, 96, '#eafff0'); say(`${l.players.length}/8`, 912, 240, 60, '#9dffb0', 'right');
-      l.players.forEach((p, i) => { const x = 48 + (i >> 2) * 440, y = 325 + (i & 3) * 52; g.fillStyle = p.fur; g.beginPath(); g.arc(x + 14, y - 2, 14, 0, 7); g.fill(); mono(700, 34); g.fillStyle = p.me ? '#eafff0' : '#6fcf88'; g.textAlign = 'left'; g.fillText(p.name + (p.me ? ' *' : ''), x + 42, y, 380); });
+      say(l.open ? 'PUBLIC LOBBY' : 'PRIVATE LOBBY', 48, 168, 36, '#5fbf78'); say(l.code, 48, 240, 96, '#eafff0'); say(`${l.players.length}/8`, 912, 240, 60, '#9dffb0', 'right'); const M = { off: ['MIC OFF', '#5fbf78'], asking: ['MIC ...', '#5fbf78'], on: ['MIC ON', '#eafff0'], muted: ['MIC MUTED', '#ff9a7a'] }[l.mic.state]; say(M[0], 912, 168, 36, M[1], 'right');
+      l.players.forEach((p, i) => { const x = 48 + (i >> 2) * 440, y = 325 + (i & 3) * 52; g.fillStyle = p.fur; g.beginPath(); g.arc(x + 14, y - 2, 14, 0, 7); g.fill(); mono(700, 34); g.fillStyle = p.me ? '#eafff0' : '#6fcf88'; g.textAlign = 'left'; g.fillText(`${i + 1} ${p.name}${p.me ? ' *' : p.muted ? ' (muted)' : ''}`, x + 42, y, 380); });
     } else {
       say('CODE', 48, 200, 44, '#5fbf78'); for (let i = 0; i < 6; i++) { g.strokeStyle = i === l.typed.length ? '#9dffb0' : '#2d6a41'; g.lineWidth = 5; g.strokeRect(220 + i * 114, 152, 98, 96); if (l.typed[i]) say(l.typed[i], 269 + i * 114, 203, 76, '#eafff0', 'center'); }
       say(l.list.length ? 'PUBLIC LOBBIES' : 'NO PUBLIC LOBBIES RIGHT NOW', 48, 296, 34, '#5fbf78'); const at = Math.max(0, Math.min(l.list.length - 4, l.list.findIndex(x => x.code === l.typed) - 1));
       l.list.slice(at, at + 4).forEach((x, i) => { const y = 346 + i * 46, on = x.code === l.typed; if (on) { g.fillStyle = '#1d4a2f'; g.fillRect(36, y - 23, 888, 46); } const c = on ? '#eafff0' : '#6fcf88'; say(x.code, 56, y, 34, c); mono(700, 34); g.fillText(x.name, 230, y, 540); say(`${x.n}/8`, 904, y, 34, c, 'right'); });
     }
-    say(l.error || l.status, 48, 588, 34, l.error ? '#ff9a7a' : '#9dffb0', 'left', 600);
+    const bad = l.error || l.code && l.mic.error; say(bad || l.status || (l.code ? l.mic.state === 'off' ? 'Press MIC to talk. 1-8 mutes a player.' : '1-8 mutes a player. MIC mutes you.' : ''), 48, 588, 34, bad ? '#ff9a7a' : '#9dffb0', 'left', 600);
   }
   const api = {
     group, boxes, keys, deck, onKey: null, get page() { return page; }, set page(n) { page = n; for (const k of keys) k.shown = -1; },

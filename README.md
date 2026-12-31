@@ -27,14 +27,16 @@ Press **Play together** on the menu page, or **PLAY** on the computer in the gam
 - Everyone sees the same props, ragdolls and NPCs. You can hand things over, or take them out of someone's hands; one player holds a thing at a time.
 - Players are solid. You can punch, shove, grab and drag each other, and thrown things hurt. A good punch makes someone let go.
 - Shots leave wounds and blood on players, NPCs and ragdolls. Enough damage puts a player down for three seconds and leaves their body behind; then they start again, whole. You mend by yourself when nobody has hurt you for a while.
+- Voice chat: turn your mic on from the lobby panel, with **MIC** on the computer, or with M on desktop. It is off every time you join a lobby. Voices come from the ape that is talking, get louder the closer you are and are gone at 30 metres. A name turns green while its owner talks.
+- Mute anyone from the lobby panel, or press their number on the computer's **PLAY** page. They are not told.
 - If the host leaves, the longest-standing player takes over and the code stays the same.
 - Names are picked from a list, so there is no free text. Players connect directly to the host, which means the host and guest can see each other's IP address.
 
-How it works: `src/signal.js` finds players over free public MQTT brokers (inside a lobby everything is encrypted with the code), `src/net.js` connects them with WebRTC, and `src/sync.js` keeps their worlds the same. What players do to each other is in `src/fight.js`: whoever is hit works out their own damage. There is no game server and no TURN relay, so a few strict networks cannot connect.
+How it works: `src/signal.js` finds players over free public MQTT brokers (inside a lobby everything is encrypted with the code), `src/net.js` connects them with WebRTC, and `src/sync.js` keeps their worlds the same. What players do to each other is in `src/fight.js`: whoever is hit works out their own damage. Voices (`src/voice.js`) travel through the host like everything else, so guests never connect to each other. There is no game server and no TURN relay, so a few strict networks cannot connect.
 
 ## Develop
 - `python -m http.server 8123`, then open http://localhost:8123. There is no build step.
-- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/fight.test.mjs` the shotgun and what players do to each other, and `node tests/bodies.test.mjs` the NPCs, broken bones, the jaw, and that nothing ever comes off (run `npm install` first).
+- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` the props, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/fight.test.mjs` the shotgun and what players do to each other, and `node tests/voice.test.mjs` the voice chat, and `node tests/bodies.test.mjs` the NPCs, broken bones, the jaw, and that nothing ever comes off (run `npm install` first).
 - `python3 tools/sounds.py <folder>` re-cuts the sounds from the packs listed in THIRD_PARTY.md.
 - `npm run sculpt` re-bakes the ape and the spawn gun in `assets/` from `tools/sculpt.mjs`.
 

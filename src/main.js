@@ -12,6 +12,7 @@ import { Sync } from './sync.js';
 import { createPlayers } from './players.js';
 import { createPanel } from './lobby.js';
 import * as sfx from './audio.js';
+import { createVoice, VOICE } from './voice.js';
 
 const V3 = THREE.Vector3, $ = id => document.getElementById(id), Y = new V3(0, 1, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
@@ -39,7 +40,7 @@ const paint = (name, fur, tip, skin) => {
   U.uFur.value.set(fur); U.uTip.value.set(tip); U.uSkin.value.set(skin); save('fur', colour); save('rgb', rgb.join(''));
   screen = { name, fur: hex(U.uFur.value), tip: hex(U.uTip.value) }; redraw(); recolour?.();
 };
-let screen = null, recolour = null, lobby = { code: '', typed: '', list: [], players: [], status: '', error: '' }; const redraw = () => world?.computer.draw({ ...screen, rgb, channel, lobby });
+let screen = null, recolour = null, lobby = { mic: { state: 'off', error: '' }, code: '', typed: '', list: [], players: [], status: '', error: '' }; const redraw = () => world?.computer.draw({ ...screen, rgb, channel, lobby });
 const setColour = i => { colour = (i + PALETTE.length) % PALETTE.length; const p = PALETTE[colour], n = parseInt(p[1].slice(1), 16); rgb = [16, 8, 0].map(s => Math.round((n >> s & 255) / 255 * 9)); paint(...p); };
 const setRGB = v => {
   colour = -1; rgb = v; const s = rgb.map(d => d / 9), css = c => `rgb(${c.map(x => Math.round(x * 255)).join(',')})`, mix = (c, t, k) => c.map((x, i) => x + (t[i] - x) * k);
@@ -49,7 +50,7 @@ const setRGB = v => {
 const loco = new Locomotion(); world = createWorld(scene, U, PALETTE); loco.boxes.push(...world.boxes);
 { let f = 0, m = ''; try { f = +localStorage.getItem('fur') || 0; m = localStorage.getItem('rgb') || ''; } catch {} f === -1 && /^\d{3}$/.test(m) ? setRGB([...m].map(Number)) : setColour(f < 0 ? 0 : f); }
 world.computer.onKey = ([what, n], side) => {
-  if (what === 'page') { world.computer.page = n; listen(); redraw(); } else if (what === 'lobby') lobbyKey(n); else if (what === 'digit' && world.computer.page) { typed = (typed.length > 5 ? '' : typed) + n; net.error = ''; tellLobby(); }
+  if (what === 'page') { world.computer.page = n; listen(); redraw(); } else if (what === 'lobby') lobbyKey(n); else if (what === 'digit' && world.computer.page && net.online) { const p = lobby.players[n - 1]; if (p && !p.me) voice.mute(p.id); } else if (what === 'digit' && world.computer.page) { typed = (typed.length > 5 ? '' : typed) + n; net.error = ''; tellLobby(); }
   else if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what === 'page' || what === 'lobby' ? 'channel' : what); if (side >= 0) buzz(side, .5, 22);
 };
@@ -60,20 +61,22 @@ avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avat
 /* ---------- other players ---------- */
 let myName = null; try { myName = JSON.parse(localStorage.getItem('name')); } catch {} if (!Array.isArray(myName) || !nameOf(myName) || /undefined/.test(nameOf(myName))) { myName = randomName(); save('name', JSON.stringify(myName)); }
 const net = new Net(() => ({ name: myName, look: [U.uFur, U.uTip, U.uSkin].map(c => hex(c.value)) })), sync = new Sync(physics, { tell: (x, to) => net.tell(x, to), blast: b => net.blast(b) }), players = createPlayers(scene, avatar, { U, stencil: world.stencil, reflMatrix: world.reflMatrix, injury: items.injury });
-let typed = '', lobbies = [], crowd = 0, repaint = 0; const panel = createPanel($('mp'), { host: o => net.host(o), join: c => net.join(c), leave: () => net.leave(), onOpen: on => { $('ui').classList.toggle('friends', on); listen(); tellLobby(); } });
+let typed = '', lobbies = [], crowd = 0, repaint = 0; const panel = createPanel($('mp'), { host: o => net.host(o), join: c => net.join(c), leave: () => net.leave(), mic: () => voice.toggle(), mute: p => voice.mute(p.id), onOpen: on => { $('ui').classList.toggle('friends', on); listen(); tellLobby(); } });
+// nobody hears you from the menu page, or while the headset is off
+const idOf = no => { const i = net.roster.get(no); return i ? `${no}:${i.name}` : ''; }, voice = createVoice({ audio: sfx.output, blast: b => net.blast(b), live: () => net.state === 'on' && net.roster.size > 1 && mode !== 'menu' && sfx.output()?.ac.state === 'running', onChange: () => tellLobby() });
 // the list of public lobbies is only fetched while somebody is looking at it
 function listen() { const want = (panel.open || world.computer.page === 1) && !net.online; if (want && !net.unwatch) net.watch(l => { lobbies = l.sort((a, b) => a.code < b.code ? -1 : 1); tellLobby(); }); else if (!want && net.unwatch) { net.unwatch(); lobbies = []; } }
 function tellLobby() {
-  const list = [...net.roster].sort((a, b) => a[0] - b[0]).map(([no, i]) => ({ name: nameOf(i.name), fur: i.look[0], me: no === net.no })), status = { off: panel.open || world.computer.page ? 'Type a code, or host your own.' : '', busy: 'Connecting...', on: list.length > 1 ? '' : 'Waiting for others to join.', moving: 'The host left. Getting everyone back together...' }[net.state];
-  lobby = { state: net.state, code: net.online ? net.code : '', open: net.open, typed, list: lobbies, players: list, status, error: net.error }; panel.draw(lobby); if (world.computer.page) redraw(); $('who').textContent = lobby.code ? `Lobby ${lobby.code}, ${list.length} playing` : '';
+  const list = [...net.roster].sort((a, b) => a[0] - b[0]).map(([no, i]) => ({ id: idOf(no), muted: voice.isMuted(idOf(no)), name: nameOf(i.name), fur: i.look[0], me: no === net.no })), status = { off: panel.open || world.computer.page ? 'Type a code, or host your own.' : '', busy: 'Connecting...', on: list.length > 1 ? '' : 'Waiting for others to join.', moving: 'The host left. Getting everyone back together...' }[net.state];
+  lobby = { state: net.state, code: net.online ? net.code : '', open: net.open, typed, list: lobbies, players: list, status, error: net.error, mic: { state: voice.state, error: voice.error } }; panel.draw(lobby); if (world.computer.page) redraw(); $('who').textContent = lobby.code ? `Lobby ${lobby.code}, ${list.length} playing` : ''; $('micro').textContent = !lobby.code ? '' : voice.error || `M mic: ${{ off: 'off', asking: 'asking...', on: 'on', muted: 'muted' }[voice.state]}`;
 }
 function lobbyKey(what) {
-  if (what === 'public' || what === 'private') net.host(what === 'public'); else if (what === 'leave') net.leave(); else if (net.online) return; else if (what === 'join') net.join(typed); else if (what === 'erase') typed = typed.slice(0, -1); else if (what === 'next' && lobbies.length) typed = lobbies[(lobbies.findIndex(l => l.code === typed) + 1) % lobbies.length].code;
+  if (what === 'public' || what === 'private') net.host(what === 'public'); else if (what === 'leave') net.leave(); else if (what === 'mic') { if (net.online) voice.toggle(); return; } else if (net.online) return; else if (what === 'join') net.join(typed); else if (what === 'erase') typed = typed.slice(0, -1); else if (what === 'next' && lobbies.length) typed = lobbies[(lobbies.findIndex(l => l.code === typed) + 1) % lobbies.length].code;
   tellLobby();
 }
 net.onState = () => { sync.hostNo = net.hostNo; if (sync.on) sync.roster([...net.roster.keys()]); if (net.state === 'on' && net.roster.size > crowd && crowd && mode !== 'menu') sfx.key('preset'); crowd = net.state === 'on' ? net.roster.size : 0; listen(); tellLobby(); };
 net.onJoined = first => { sync.hostNo = net.hostNo; sync.start(net.no, first); sync.roster([...net.roster.keys()]); if (!first && mode !== 'menu') stepAside(); };
-net.onGuest = no => sync.greet(no); net.onLeft = () => { sync.stop(); fight.left(); }; net.onBlob = (no, v) => sync.got(no, v);
+net.onGuest = no => sync.greet(no); net.onLeft = () => { sync.stop(); fight.left(); voice.leave(); }; net.onBlob = (no, v) => v.getUint8(0) === VOICE ? voice.got(no, v) : sync.got(no, v);
 net.onEvent = (no, m) => { if (m.e === 'tap') { const p = players.all.get(no); if (p?.on && (m.h === 0 || m.h === 1) && m.p >= 0 && m.p <= 1 && mode !== 'menu') { const at = p.hands[m.h].palm; sfx.tapAt((.2 + m.p * .8) * loud(at) ** 2, side(at), m.w === 'wood' ? 'wood' : 'ground'); } } else if (!fight.hear(no, m)) sync.hear(no, m); };
 sync.onSound = (p, power) => physics.onImpact(p, power); sync.onArrive = (p, from) => { items.arrive(p, players.all.get(from)?.gun?.pos.clone()); if (mode !== 'menu' && loud(p.pos) > .2) sfx.zap(); };
 items.mayClear = p => sync.mayClear(p); recolour = () => { clearTimeout(repaint); repaint = setTimeout(() => net.changed(), 250); };
@@ -244,7 +247,7 @@ function tick(raw, xf) {
   if (physics.pull > .02 && (strain -= raw) < 0) { strain = .05; for (const i of [0, 1]) buzz(i, .12 + physics.pull * .5, 40); }
   for (const k of ['x', 'y']) U.uBlood.value[k] = Math.max(0, U.uBlood.value[k] - raw / 60); // wears off in a minute
   if (sync.on) sync.tick({ hidden: mode === 'menu' || !!fight.S.dead, head: headW, headQ: headQW, hands: hand.map(H => ({ palm: H.palm, q: handQuat(H.fwd, H.up, H.sent ??= new THREE.Quaternion()), curl: H.curl })), gun: items.gun.body.isFixed() ? null : items.gun });
-  items.guests = players.update(raw, sync, net.roster, nameOf, world.inFront(headW) > 0); fight.update(raw); items.injury.others.length = 0; for (const p of items.guests) items.injury.others.push(p.body);
+  items.guests = players.update(raw, sync, net.roster, nameOf, world.inFront(headW) > 0); voice.update(players.all, idOf, headW, headQW); fight.update(raw); items.injury.others.length = 0; for (const p of items.guests) items.injury.others.push(p.body);
   world.computer.update(raw); items.update(raw, headW); while (waiting.length && (waiting[0][0].shown || waiting[0][0].gone)) { const w = waiting.shift(); if (!w[0].gone) items.gore.shot(...w); }
   renderer.render(scene, camera);
 }
@@ -290,7 +293,7 @@ $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domE
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement) return; if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyR') deskPump(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-8]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
+  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyM' && net.online) voice.toggle(); if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyR') deskPump(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-8]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 let drag = false; const cv = renderer.domElement;
@@ -305,5 +308,5 @@ checkVR(); navigator.xr?.addEventListener?.('devicechange', checkVR);
 setMode('menu'); renderer.setAnimationLoop(frame); document.body.classList.add('ready');
 
 // test hooks: step the game by hand and look at it from anywhere
-window.game = { fight, deskPump, get punch() { return punch; }, set punch(v) { punch = v; }, net, sync, players, THREE, loco, physics, items, grab, fire, deskGrab, deskClick, avatar, world, renderer, scene, camera, hand, keys, look, U, setMode, setColour, setRGB, enterVR, turn, headL, handsL, toWorld, get mode() { return mode; }, set manual(v) { manual = v; }, tick, headW,
+window.game = { fight, voice, sfx, deskPump, get punch() { return punch; }, set punch(v) { punch = v; }, net, sync, players, THREE, loco, physics, items, grab, fire, deskGrab, deskClick, avatar, world, renderer, scene, camera, hand, keys, look, U, setMode, setColour, setRGB, enterVR, turn, headL, handsL, toWorld, get mode() { return mode; }, set manual(v) { manual = v; }, tick, headW,
   shot(p, t, fov = 40) { rig.position.set(0, 0, 0); rig.quaternion.identity(); camera.fov = fov; camera.updateProjectionMatrix(); camera.position.set(...p); camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(camera.position, new V3(...t), Y)); renderer.render(scene, camera); } };

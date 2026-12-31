@@ -49,5 +49,6 @@ export function wet(what, v, pan) { if (what === 'spurt') { if (spaced('spurt', 
 export function grab() { play('grab', .3); play('pat', .35); }
 export function zap() { play('spawn', .6); }
 export function clear() { play('clear', .55); }
+export const output = () => ac && { ac, out: master };
 export const suspendAudio = () => ac?.suspend(), resumeAudio = () => ac?.resume();
 export const audioState = () => ({ ready: !!bank, voices: playing.filter(x => x > ac.currentTime).length, sets: table && Object.keys(table), bank, table });
