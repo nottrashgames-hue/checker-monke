@@ -1,6 +1,6 @@
 // How anything raw looks: wet meat, bone, and the threads and lumps that fly out of a wound. (The wounds themselves are in wounds.js.)
 import * as THREE from 'three';
-const V = '?v=22';
+const V = '?v=23';
 export async function loadFlesh() {
   const tl = new THREE.TextureLoader(), tex = async (n, srgb) => { const t = await tl.loadAsync(`assets/${n}.webp${V}`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const [fibre, fibreN] = await Promise.all([tex('fibre', true), tex('fibre_n')]); return { tex: { uFibre: { value: fibre }, uFibreN: { value: fibreN } } };

@@ -41,11 +41,11 @@ The forest is the same for everyone because it grows from a fixed seed: `src/for
 
 ## Develop
 - `python -m http.server 8123`, then open http://localhost:8123. There is no build step.
-- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` lifting, throwing and the ragdoll, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/fight.test.mjs` the guns and what players do to each other, and `node tests/voice.test.mjs` the voice chat, and `node tests/bodies.test.mjs` ragdolls: that nothing comes off by pulling, arms that are shot off, and tied hands, and `node tests/health.test.mjs` what each wound does to you, and `node tests/rope.test.mjs` the rope and its knots (run `npm install` first).
+- `node tests/locomotion.test.mjs` tests the movement, and `node tests/physics.test.mjs` lifting, throwing and the ragdoll, and `node tests/multiplayer.test.mjs` several players over a bad connection, and `node tests/fight.test.mjs` the guns and what players do to each other, and `node tests/voice.test.mjs` the voice chat, and `node tests/bodies.test.mjs` ragdolls: that nothing comes off by pulling, arms that are shot off, and tied hands, and `node tests/health.test.mjs` what each wound does to you, and `node tests/rope.test.mjs` the rope and its knots, and `node tests/teeth.test.mjs` the teeth and the blood on the ground (run `npm install` first).
 - `python3 tools/sounds.py <folder>` re-cuts the sounds from the packs listed in THIRD_PARTY.md.
 - `python tools/guns.py <shotgun|pistol>` models, textures and bakes a gun into `assets/` with Blender (`pip install bpy numpy pillow scikit-image` first; some minutes each).
 - `node tests/forest.test.mjs` tests the forest: that what you see is what is solid, and that nobody sinks or gets stuck.
 - `python tools/forest_tex.py` paints the ground, bark, rock and moss pictures in `assets/forest/` (`pip install numpy pillow` first; some minutes).
-- `npm run sculpt` re-bakes the ape and the spawn gun in `assets/` from `tools/sculpt.mjs`, and what is inside the ape (`src/anatomy.js`) with `tools/anatomy.mjs`. Wounds are holes that `src/wounds.js` cuts through that in the skin's shader, so a shot shows whatever it really went through.
+- `npm run sculpt` re-bakes the ape and the spawn gun in `assets/` from `tools/sculpt.mjs`, and what is inside the ape (`src/anatomy.js`) with `tools/anatomy.mjs`. Wounds are holes that `src/wounds.js` cuts through that in the skin's shader, so a shot shows whatever it really went through. The teeth are solid little models of their own (`src/teeth.js`), and blood on the ground is a map of how deep it lies (`src/blood.js`).
 
 Credits and licences: [THIRD_PARTY.md](THIRD_PARTY.md).

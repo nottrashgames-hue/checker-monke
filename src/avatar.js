@@ -7,7 +7,7 @@ const PER = 14; // bones per arm: upper, fore, twist x2, hand, 3 digits x 2 join
 export const PALM = .045; // wrist -> palm centre
 
 async function loadPart(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=22`).then(r => r.json()), fetch(`assets/${name}.bin?v=22`).then(r => r.arrayBuffer())]);
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=23`).then(r => r.json()), fetch(`assets/${name}.bin?v=23`).then(r => r.arrayBuffer())]);
   const g = new THREE.BufferGeometry(), get = k => { const l = meta.layout[k]; return new TYPES[l.t](buf, l.o, l.n); };
   const put = (k, n, norm) => meta.layout[k] && g.setAttribute(k, new THREE.BufferAttribute(get(k), n, norm));
   put('position', 3); put('normal', 3, true); put('ao', 1, true); put('palm', 1); put('furPos', 3); put('furNormal', 3, true); put('skinIndex', 4); put('skinWeight', 4);
@@ -48,14 +48,15 @@ export function furMaterial(head, U, stencil, inside) {
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, U, inside.uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-      attribute float ao; attribute float palm; attribute vec3 furPos; attribute vec3 furNormal; uniform int uW; varying vec3 vRay, vSunR, vUpR, vNr; ${capGLSL}
+      attribute float ao; attribute float palm; attribute vec3 furPos; attribute vec3 furNormal; uniform int uW; varying vec3 vRay, vSunR, vUpR, vNr; varying vec2 vLens; ${capGLSL}
       attribute vec4 hurt; varying vec4 vHurt; varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn;`)
       .replace('#include <begin_vertex>', `vec3 transformed = capped(position);
       vAo=ao; vPalm=palm; vRest=transformed; vFp=furPos; vFn=furNormal; vHurt=hurt; vNr=normal; transformed += normal*hurt.y*hurt.y*.0045; // a bad bruise swells`)
       .replace('#include <project_vertex>', `vRay=vec3(0.,0.,1.); vSunR=vUpR=vec3(0.,1.,0.); if (uW>0 || uOff.x+uOff.y<17.) { mat3 toRest=mat3(skinMatrix); vRay=(transformed-(inverse(modelViewMatrix)*vec4(0.,0.,0.,1.)).xyz)*toRest; vSunR=vec3(.40,.80,.45)*toRest; vUpR=vec3(0.,1.,0.)*toRest; }
-      #include <project_vertex>`);
+      #include <project_vertex>
+      vLens=vec2(projectionMatrix[2][2],projectionMatrix[3][2]);`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; varying vec4 vHurt;
+      varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; varying vec4 vHurt; varying vec2 vLens;
       uniform sampler2D uFurTex, uNoise; uniform float uScan; uniform vec3 uFur, uTip, uSkin; ${maskGLSL} ${woundGLSL(head, inside.meta)}
       float gFuzz, f0; vec3 gDeep=vec3(0.); bool gOpen=false;`)
       .replace('#include <color_fragment>', `
@@ -83,6 +84,8 @@ export function furMaterial(head, U, stencil, inside) {
       if (gOpen) outgoingLight = gDeep;
       if(uScan<1.){ float line=mix(-.82,.24,uScan)-vRest.y; vec3 cell=abs(fract(vRest*26.)-.5); if(line<0. && (line<-.16 || max(cell.x,max(cell.y,cell.z))<.44)) discard;
         vec3 hot=vec3(.10,.85,1.); outgoingLight=line<0.?hot*1.1:mix(outgoingLight,hot*1.5+.35,exp(-line*22.)); }
+      ${head ? `// what is seen inside a hole is as far off as it looks, so that solid things (teeth) can stand in it
+        gl_FragDepth=gl_FragCoord.z; if (gOpen) { float z=-vViewPosition.z*(1.+gHit/length(vViewPosition)); gl_FragDepth=clamp(.5-.5*(vLens.x*z+vLens.y)/z,0.,1.); }` : ''}
       #include <opaque_fragment>`);
   };
   m.customProgramCacheKey = () => 'fur' + head;

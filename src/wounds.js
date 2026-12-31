@@ -1,7 +1,7 @@
 // Shots carve real holes. The skin's shader follows the line of sight on into the body wherever a wound has opened it, and draws
 // what is there: skin, fat, muscle, bone and organs, out of the volumes tools/anatomy.mjs bakes. Every wearer has a set of wounds.
 import * as THREE from 'three';
-const V3 = THREE.Vector3, V = '?v=22'; export const MAX = 16;
+const V3 = THREE.Vector3, V = '?v=23'; export const MAX = 16;
 const f3 = v => `vec3(${v.map(x => x.toFixed(6)).join(',')})`;
 
 export async function loadInsides() {
@@ -27,8 +27,8 @@ export const capGLSL = `uniform vec3 uOff; ${armGLSL}
 
 export const woundGLSL = (head, meta) => { const vol = (t, m, p) => `textureLod(${t}, ((${p}-${f3(m.lo)})/${m.h.toFixed(6)}+.5)/${f3(m.n)}, 0.)`, cell = (t, m, p) => `texelFetch(${t}, ivec3(clamp((${p}-${f3(m.lo)})/${m.h.toFixed(6)}+.5, vec3(0.), ${f3(m.n.map(n => n - 1))})), 0).a`; return `
   uniform highp sampler3D uN3, ${head ? 'uInH' : 'uInT, uInA'}; uniform int uW; uniform vec4 uWA[${MAX}], uWB[${MAX}], uWC[${MAX}], uWD[${MAX}]; uniform vec3 uOff; varying vec3 vRay, vSunR, vUpR, vNr; ${armGLSL}
-  vec4 sn(vec3 p){ p=p*64.+.5; vec3 i=floor(p), f=p-i; f=f*f*(3.-2.*f); return textureLod(uN3,(i+f-.5)/64.,0.); } // smooth, so nothing shows its grid
-  vec4 A0,A1,A2,A3,B0,B1,B2,B3,D0,D1,D2,D3; float gArm=0., gOff=9.; int gId=0;
+  vec4 sn(vec3 p){ p=mat3(.36,.48,-.8,-.8,.6,0.,.48,.64,.6)*p; p+=.017*sin(p.yzx*41.)+.007*sin(p.zxy*97.); p=p*64.+.5; vec3 i=floor(p), f=p-i; f=f*f*(3.-2.*f); return textureLod(uN3,(i+f-.5)/64.,0.); } // smooth, so nothing shows its grid
+  vec4 A0,A1,A2,A3,B0,B1,B2,B3,D0,D1,D2,D3; float gArm=0., gOff=9., gHit=0.; int gId=0;
   vec4 deep(vec3 p){ vec4 a; ${head ? `a = ${vol('uInH', meta.head, 'p')};` : `if (gArm>.5) { vec3 q=armSpace(p); a = ${vol('uInA', meta.arm, 'q')}; } else a = ${vol('uInT', meta.trunk, 'p')};`} return vec4(a.x*.064-.056, a.yz*.024-.012, 0.); }
   int kindAt(vec3 p){ float a; ${head ? `a = ${cell('uInH', meta.head, 'p')};` : `if (gArm>.5) { vec3 q=armSpace(p); a = ${cell('uInA', meta.arm, 'q')}; } else a = ${cell('uInT', meta.trunk, 'p')};`} return int(a*255.+.5); }
   float bore(vec3 p, vec4 A, vec4 B, float n){ vec3 q=p-A.xyz; float s=clamp(dot(q,B.xyz),-.06,B.w), k=max(0.,s)/B.w; return length(q-B.xyz*s)-A.w*(1.-.45*k*k)+n*min(A.w*.62,.0165); }
@@ -47,12 +47,12 @@ export const woundGLSL = (head, meta) => { const vol = (t, m, p) => `textureLod(
     return o+gloss*mix(.25,1.,ao)*(sky*fr*.85+step(0.,d)*(1.1*pow(nh,170.)+.13*pow(nh,24.))); }
   // the inside of a wound, seen from p along r. w is 0 when there is only air
   vec4 innards(vec3 o, vec3 r){ float t=.0004; vec3 p=o, s=vec3(0.); vec4 a=vec4(0.); bool hit=false;
-    for (int i=0;i<34;i++) { p=o+r*t; a=deep(p); if (a.x>.0066 && t>.010 || t>.26) return vec4(0.); s=solid(p,a); float d=min(s.x,min(s.y,s.z)); if (d<.0005) { hit=true; break; } t+=max(d*.86,.0008); }
+    for (int i=0;i<34;i++) { p=o+r*t; a=deep(p); if (a.x>.0066 && t>.010 || t>.26) return vec4(0.); s=solid(p,a); float d=min(s.x,min(s.y,s.z)); if (d<.0005) { hit=true; gHit=t; break; } t+=max(d*.86,.0008); }
     vec3 k=vec3(1.,-1.,0.)*.0010, n=normalize(k.xyy*field(p+k.xyy)+k.yyx*field(p+k.yyx)+k.yxy*field(p+k.yxy)+k.xxx*field(p+k.xxx)); vec3 v=-r; if (dot(n,v)<0.) n=normalize(n-v*dot(n,v)*1.05); vec3 q=p-n*.0012; int id=kindAt(q), org=id&15, bt=(id>>4)&3; bool lined=(id&64)!=0;
     vec3 c=hole(p), g; vec4 z1=sn(p*8.5), z2=sn(p*27.), z3=sn(p*vec3(75.,19.,75.)+z1.xyz*.3); float gloss=1., e=-a.x, open=D0.z>.5 ? max(A0.w,.012) : max(A0.w*.75,.0026);
     if (gOff<5.) open=.05; float ao=1./(1.+pow(t/(open*2.1),2.)); float soak=.5;
     if (s.y<=s.x+.0002 && s.y<=s.z+.0002) { // bone: ivory outside, a hard white ring and red marrow where it is broken across
-      float in1=-a.y; bool cut=-c.y>a.y-.0002; g=mix(vec3(.80,.70,.52),vec3(.62,.48,.31),z1.g*.8); if (bt==1) { g=mix(vec3(.86,.79,.62),vec3(.72,.58,.36),z1.g*.7); soak=.26; } else if (bt==2) { g=vec3(.62,.66,.66); soak=.35; }
+      float in1=-a.y; bool cut=-c.y>a.y-.0002; g=mix(vec3(.80,.70,.52),vec3(.62,.48,.31),z1.g*.8); if (bt==2) { g=vec3(.62,.66,.66); soak=.35; }
       if (cut && bt==0) g=mix(g*1.05, mix(vec3(.30,.030,.020),vec3(.52,.20,.10),step(.52,z2.b)), smoothstep(.0012,.0026,in1+(z2.g-.5)*.0012)); soak*=1.05; gloss=.6; }
     else if (s.z<=s.x+.0002) { soak=.32; vec3 vein=vec3(.30,.02,.04);
       if (org==1) { vec3 w=p*190.+(z1.xyz-.5)*7.; float f=abs(sin(w.x+1.7*sin(w.y*.8))*.5+sin(w.y*1.1+1.6*sin(w.z*.9))*.5+sin(w.z+1.5*sin(w.x*.7))*.3), sul=smoothstep(.0,.42,f); g=mix(vec3(.34,.045,.045),mix(vec3(.78,.50,.42),vec3(.70,.36,.31),z1.r),sul); ao*=mix(.55,1.,sul); g=mix(g,vein,smoothstep(.70,.78,z2.r)*.6); if (-c.z>a.z-.0002) g=mix(g,mix(vec3(.80,.62,.52),vec3(.52,.10,.09),z1.g),.6); }
@@ -68,7 +68,7 @@ export const woundGLSL = (head, meta) => { const vol = (t, m, p) => `textureLod(
       if (c.x>.0025 && !lined && a.x>-.0012) return vec4(0.); // out through the other side: that is somebody's skin, drawn on its own
       float fat=${head ? '.0052' : 'mix(.0125,.0068,gArm)'}*(.7+.6*z1.r), ed=e+(z2.g-.5)*.0016; vec3 mus=mix(vec3(.17,.006,.008),vec3(.46,.050,.040),smoothstep(.25,.75,z3.g*.6+z3.b*.4)); mus=mix(mus,vec3(.62,.36,.28),smoothstep(.70,.80,z3.r)*.55); mus=mix(mus,vec3(.60,.42,.17),smoothstep(.70,.78,z1.g)*.5);
       vec3 yel=mix(vec3(.60,.36,.13),vec3(.46,.13,.06),smoothstep(.25,.62,z2.g)); g=mus; soak=.46; if (!lined) { g=mix(yel,mus,smoothstep(fat-.0012,fat+.0012,ed)); g=mix(vec3(.60,.27,.21),g,smoothstep(.0012,.0021,ed)); soak=mix(.42,.48,smoothstep(fat-.001,fat+.001,ed)); } else { g=mix(vec3(.40,.055,.055),mus,smoothstep(.0005,.0022,e)); gloss=1.2; } }
-    float film=smoothstep(.0,.09,soak*1.12-(z1.r*.55+z2.g*.45)+.10*smoothstep(.0,.06,t)); g=mix(g,mix(vec3(.21,.004,.005),vec3(.060,.001,.002),z2.r),film*.93); gloss=mix(gloss,1.25,film);
+    bool dryish=s.y<=s.x+.0002 && s.y<=s.z+.0002; if (dryish) { soak+=.06; g=mix(g,vec3(.46,.07,.045),.25*z1.b+.35*smoothstep(.45,.75,z2.r)); } float film=smoothstep(.0,dryish?.30:.09,soak*1.12-(z1.r*.55+z2.g*.45)+.10*smoothstep(.0,.06,t)); g=mix(g,mix(vec3(.21,.004,.005),vec3(.060,.001,.002),z2.r),film*.93); gloss=mix(gloss,1.25,film);
     if (D0.z<.5 && gOff>5.) { g=mix(g,vec3(.10,.004,.005),.72); g*=mix(1.,.25,smoothstep(.0,.008,t)); gloss*=.5; }
     return vec4(wetLit(g,n,v,normalize(vSunR),normalize(vUpR),gloss*(.25+.75*ao),ao),1.); }
 

@@ -2,6 +2,7 @@
 // trees and rocks is baked into the ground, and the fog hides everything past 118 m, so only that much is ever drawn.
 import * as THREE from 'three';
 import { SIZE, CELL, N, HALF, streamX, streamY, streamW } from './forest.js';
+import { ground } from './ground.js';
 import { TREES, ROCKS, BUSHES } from './forest-models.js';
 const V3 = THREE.Vector3, FAR = 118, W = N + 1, CHUNK = 30, SQ = CHUNK / CELL, K = SIZE / CHUNK, lin = h => new THREE.Color(h);
 export const FOG = lin('#d0d6dc'), TOP = lin('#e2e9f4');
@@ -26,6 +27,7 @@ export async function createForestView(scene, map, U, { mirror = null } = {}) {
   const land = new THREE.DataTexture(map.H, W, W, THREE.RedFormat, THREE.FloatType); land.needsUpdate = true; const mask = new THREE.DataTexture(map.mask, W, W, THREE.RGBAFormat); mask.needsUpdate = true;
   const own = { uFog: { value: FOG }, uTop: { value: TOP }, uTime: U.uTime, uNoise: U.uNoise, uLand: { value: land }, uMask: { value: mask }, uLitter: { value: litter }, uLitterN: { value: litterN }, uBark: { value: bark }, uBarkN: { value: barkN }, uRock: { value: rock }, uRockN: { value: rockN }, uMoss: { value: moss }, uShadow: U.uShadow, uCenter: U.uCenter };
   const M = (vs, fs, defines = {}, extra = {}) => { const m = new THREE.ShaderMaterial({ uniforms: { ...own, ...extra.uniforms }, defines, vertexShader: 'precision highp float; precision highp int;\n' + fogGLSL + landGLSL + vs, fragmentShader: 'precision highp float;\n' + fogGLSL + lightGLSL + fs, ...extra.set }); m.own = true; return m; };
+  ground.view = { uniforms: own, vertex: fogGLSL + landGLSL, fragment: fogGLSL + lightGLSL }; // for the blood that lies on it
   // in the mirror: `vP` stays the real place, so only what is in front of the glass may show
   const cut = 'if (uClip.w < 9e8 && dot(vP, uClip.xyz) < uClip.w) discard;', reflected = m => { const r = m.clone(); r.own = true; r.uniforms = { ...m.uniforms, uClip: { value: mirror.plane } }; r.defines = { ...m.defines, CLIPPED: 1 }; Object.assign(r, mirror.stencil); return r; };
   const clip = `\n#ifdef CLIPPED\nuniform vec4 uClip;\n#define CUT ${cut}\n#else\n#define CUT\n#endif\n`;
