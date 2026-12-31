@@ -11,7 +11,7 @@ const box = (hx, hy, hz, x = 0, y = 0, z = 0) => ({ t: 'box', h: [hx, hy, hz], p
 export const KINDS = {
   // `arm`: where the shot and the empty case come out, how many pellets and how wide, the least time between shots (ms), what
   // one pellet takes off a hundred by part, how hard it pushes what it hits, and the kick
-  shotgun: { name: 'Shotgun', mass: 3.2, bottom: .10, grip: [.034, -.046, .040], shapes: [box(.015, .028, .215, 0, .022, -.325), box(.019, .036, .085, 0, .020, -.025), box(.017, .044, .030, 0, -.060, .070), box(.018, .040, .120, 0, -.012, .230)],
+  shotgun: { name: 'Shotgun', mass: 3.2, bottom: .14, grip: [.034, -.012, .094], tilt: .72, shapes: [box(.015, .028, .215, 0, .022, -.325), box(.019, .036, .085, 0, .020, -.025), box(.017, .030, .040, 0, -.018, .102), box(.018, .044, .105, 0, -.036, .240)],
     arm: { muzzle: new V3(0, .036, -.546), port: new V3(.022, .033, -.038), pellets: 9, spread: .055, gap: 300, hurt: [15, 28, 8, 7, 6, 8, 7, 6], push: .42, kick: 2.1, back: 1.7 } },
   pistol: { name: 'Pistol', mass: 1.1, bottom: .10, grip: [.034, -.040, .036], shapes: [box(.012, .015, .095, 0, .027, -.048), box(.011, .008, .070, 0, .007, -.020), box(.015, .042, .024, 0, -.046, .038)],
     arm: { auto: true, muzzle: new V3(0, .028, -.147), port: new V3(.012, .034, -.036), pellets: 1, spread: .004, gap: 110, hurt: [34, 75, 20, 17, 14, 20, 17, 14], push: 1.5, kick: .62, back: .45 } },
@@ -194,7 +194,7 @@ class Physics {
       const inv = qa.copy(p.q).invert(), out = b.copy(palm).sub(found.point); if (found.dist > 1e-4) H.la.copy(found.point).addScaledVector(out.normalize(), Math.min(.022, found.dist)); else H.la.copy(palm);
       H.la.sub(p.pos).applyQuaternion(inv); H.rel.copy(quat).invert().multiply(p.q);
     }
-    H.hq.copy(H.rel).invert(); this.anchor(H); this.holds[i] = H; for (const x of this.whole(p)) x.colliders.forEach(col => col.setCollisionGroups(GROUP.held)); p.body.wakeUp(); return H;
+    H.hq.copy(H.rel).invert(); if (main && p.K.tilt) H.hq.multiply(new Q().setFromAxisAngle(new V3(1, 0, 0), -p.K.tilt)); /* the hand lies along the slope of the stock; the gun still points where the hand would */ this.anchor(H); this.holds[i] = H; for (const x of this.whole(p)) x.colliders.forEach(col => col.setCollisionGroups(GROUP.held)); p.body.wakeUp(); return H;
   }
   anchor(H) { return H.anchor.copy(H.la).applyQuaternion(H.prop.q).add(H.prop.pos); }
   release(i) { const H = this.holds[i]; if (!H) return; this.holds[i] = null; if (!this.isHeld(H.prop)) for (const x of this.whole(H.prop)) { x.free = .35; x.letgo = .15; } this.onRelease?.(H, i); return H.prop; }
