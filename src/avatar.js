@@ -55,7 +55,7 @@ export function furMaterial(head, U, stencil, scan, torn) {
         vec4 si = own(skinIndex, piece, position.x); mat4 boneMatX = bm(si.x,position,flank,piece), boneMatY = bm(si.y,position,flank,piece), boneMatZ = bm(si.z,position,flank,piece), boneMatW = bm(si.w,position,flank,piece);
       #endif` : '#include <skinbase_vertex>')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal; vHurt=hurt; ${torn ? 'transformed = lips(peel(transformed, cut), flank, piece, 0.); transformed += normal*hurt.y*hurt.y*.0045*smoothstep(.0,.03,cut.x<-.5 ? 1. : cut.w); // a bad bruise swells' : ''}`);
+      vAo=ao; vPalm=palm; vRest=position; vFp=furPos; vFn=furNormal; vHurt=hurt; ${torn ? 'transformed = lips(peel(transformed, cut), flank, piece, 0.); transformed += normal*hurt.y*hurt.y*.0045*smoothstep(.0,.03,cut.x<-.5 ? 1. : cut.w);' : 'transformed += normal*hurt.y*hurt.y*.0045;'} // a bad bruise swells`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying float vAo; varying float vPalm; varying vec3 vRest; varying vec3 vFp; varying vec3 vFn; varying vec4 vHurt; ${torn ? torn.glsl + ' varying vec3 vLook; uniform vec2 uSock;' : ''} uniform vec2 uBlood;
       uniform sampler2D uFurTex, uNoise; uniform float uScan; uniform vec3 uFur, uTip, uSkin; ${maskGLSL}
@@ -72,14 +72,14 @@ export function furMaterial(head, U, stencil, scan, torn) {
       vec3 c = mix(fur, hide, sk);
       c = mix(c, vec3(.018,.014,.016), ink*.94${head && torn ? '*(1.-uRip.w*step(vRest.y,-.05))' : ''});
       float gore = 0., cupM = 0.; vec3 cupC = vec3(0.); float fk = texture2D(uNoise, vFp.xy*7.+vFp.z*5.).r, fb = texture2D(uNoise, vFp.xy*3.1+vFp.zz*2.3).r;
-      ${torn ? `{ // bruises: yellow at the edge, purple, then nearly black; grazes are raw and streaky
+      { // bruises: yellow at the edge, purple, then nearly black; grazes are raw and streaky
         float mt = texture2D(uNoise, vFp.xy*13.+vFp.zz*9.).r, b = vHurt.y*(.55+.55*fb+.35*mt) + (f-.5)*.10*step(.02,vHurt.y); vec3 bc = mix(vec3(.24,.19,.045), vec3(.17,.022,.10), smoothstep(.16,.46,b)); bc = mix(bc, vec3(.040,.008,.045), smoothstep(.55,1.,b)); c = mix(c, bc*(.65+.7*f), smoothstep(.06,.40,b)*.86);
         float gz = smoothstep(.46,.60, vHurt.z + (f-.5)*.75 + (fk-.5)*.4) * step(.03,vHurt.z); c = mix(c, vec3(.36,.035,.030)*(.6+.8*fk), gz*.88); gore = gz*.45;
-        ${head ? `if (vRest.z < .0) { float sk0 = length(vec2(abs(vRest.x),vRest.y) - vec2(.0480,.016)), out0 = uSock[vRest.x > 0. ? 0 : 1]; if (out0 > .5) { float e = sk0 + (fk-.5)*.007; c = mix(c, vec3(.20,.006,.008), smoothstep(.040,.028,e)); gore = max(gore, smoothstep(.040,.030,e));
+        ${torn && head ? `if (vRest.z < .0) { float sk0 = length(vec2(abs(vRest.x),vRest.y) - vec2(.0480,.016)), out0 = uSock[vRest.x > 0. ? 0 : 1]; if (out0 > .5) { float e = sk0 + (fk-.5)*.007; c = mix(c, vec3(.20,.006,.008), smoothstep(.040,.028,e)); gore = max(gore, smoothstep(.040,.030,e));
           if (e < .0265) { // a solid cup of raw flesh: where this line of sight meets the back of the socket
             vec3 rd = normalize(vLook), o = vec3((abs(vRest.x)-.0480)/.0285, (vRest.y-.016)/.0285, .10); rd.x *= sign(vRest.x); vec3 k = vec3(1./.0285, 1./.0285, 1./.030); vec3 d3 = rd*k; float A3 = dot(d3,d3), B3 = dot(o,d3), C3 = dot(o,o)-1., t3 = (-B3 + sqrt(max(0.,B3*B3-A3*C3)))/A3; vec3 h = o + d3*t3; float nz = clamp(h.z,0.,1.), ra = length(h.xy), an = atan(h.y,h.x);
             float m1 = texture2D(uNoise, h.xy*.55+h.z*.3).r, m2 = texture2D(uNoise, vec2(an*.6, ra*.35)).r; vec3 cup = mix(vec3(.42,.040,.036), vec3(.15,.006,.010), nz) * (.55+.95*m1); cup = mix(cup, vec3(.60,.30,.22), smoothstep(.60,.72,m2)*(1.-nz)*.6); cup = mix(cup, vec3(.42,.20,.14)*(.6+.7*m1), smoothstep(.30,.20,length(h.xy-vec2(.10,-.06)))*.85); cup *= mix(1., .45, nz);
-            vec3 cn = -normalize(h), sn3 = normalize(vec3(.3,.75,-.6)); cup += .5*pow(max(dot(reflect(rd,normalize(cn+(m1-.5)*.7)), sn3),0.), 26.); cupC = cup; cupM = smoothstep(.0265,.0250,e); } } }` : ''} }` : ''}
+            vec3 cn = -normalize(h), sn3 = normalize(vec3(.3,.75,-.6)); cup += .5*pow(max(dot(reflect(rd,normalize(cn+(m1-.5)*.7)), sn3),0.), 26.); cupC = cup; cupM = smoothstep(.0265,.0250,e); } } }` : ''} }
       {
         // cuts and the holes bones come through: dark and deep in the middle, pink lips
         for (int k=0;k<12;k++) { vec4 A = uCutA[k], B = uCutB[k]; if (A.w <= 0.) continue; vec3 q = vRest - A.xyz; float s = dot(q,B.xyz)/A.w; if (abs(s) > 1.) continue; float e = length(q - B.xyz*s*A.w) / (B.w*(1.-s*s*.96)*(.86+.28*fk) + 1e-5);
@@ -95,7 +95,7 @@ export function furMaterial(head, U, stencil, scan, torn) {
         c = mix(c, mix(vec3(.055,.001,.002), vec3(.30,.010,.009), smoothstep(.15,.85,f)*.75+.25*fleck), gore*.97); }
         ` : head ? '' : `
         float hb = uBlood[vRest.x > 0. ? 0 : 1]; if (hb > 0.) { float reach = dot(vec3(abs(vRest.x), vRest.yz) - vec3(.5646,-.6687,.072), vec3(.6816,-.7317,0.)); float b2 = texture2D(uNoise, vFp.xy*2.3+vFp.z*1.7).r;
-          gore = smoothstep(1.-hb*1.05, 1.18-hb*1.05, smoothstep(-.10,.05,reach)*.75 + (b2-.5)*1.3 + (f-.5)*.3) * smoothstep(-.12,-.02,reach); c = mix(c, vec3(.24,.006,.007), gore*.92); }`}
+          gore = max(gore, smoothstep(1.-hb*1.05, 1.18-hb*1.05, smoothstep(-.10,.05,reach)*.75 + (b2-.5)*1.3 + (f-.5)*.3) * smoothstep(-.12,-.02,reach)); c = mix(c, vec3(.24,.006,.007), gore*.92); }`}
       { float sp = vHurt.x, wetb = step(.02,sp) * max(smoothstep(.43,.50, sp + (fb-.5)*.50 + (fk-.5)*.30 + (f-.5)*.12), smoothstep(.585,.625,fk)*smoothstep(.04,.22,sp)); c = mix(c, mix(vec3(.085,.001,.003), vec3(.29,.009,.009), smoothstep(.2,.9,f)*.7+.3*fk), wetb*.96); gore = max(gore, wetb); } // whatever blood has landed here
       ${torn ? `{ bool lip = uRip.y > .5 && abs(vRest.x) < .03 && opened(vRest.y) > .02 ${head ? '|| jawOpen(vRest) > .02 && abs(jawF(vRest)) < .02' : ''}; for (int j=0;j<7;j++) if (uTorn[j].x > 0. && (j == 0 || (vRest.x > 0.) == (j < 4)) && abs(dot(vRest - ${head ? 'jB' : 'jA'}[j], jN[j])) < .05) lip = true; inside = !gl_FrontFacing && lip; if (inside) { c = vec3(.17,.006,.006); gore = 1.; } } // the raw underside of a torn edge; anywhere else a back only shows when a twist folds the skin, and that is still fur\n` : ''}
       if (cupM > 0.) { c = mix(c, cupC, cupM); gore = max(gore, cupM); }

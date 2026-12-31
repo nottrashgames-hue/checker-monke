@@ -6,7 +6,7 @@ import { createWorld } from './world.js';
 import { createPhysics, PUMP } from './physics.js';
 import { createFight } from './fight.js';
 import { loadFlesh } from './flesh.js';
-import { createItems, loadSculpts } from './items.js';
+import { createItems, loadSculpts, loadGuns } from './items.js';
 import { Net, randomName, nameOf } from './net.js';
 import { Sync } from './sync.js';
 import { createPlayers } from './players.js';
@@ -54,8 +54,8 @@ world.computer.onKey = ([what, n], side) => {
   else if (what === 'preset') setColour(n); else if (what === 'channel') { channel = n; redraw(); } else setRGB(rgb.map((d, i) => i === channel ? n : d));
   sfx.key(what === 'page' || what === 'lobby' ? 'channel' : what); if (side >= 0) buzz(side, .5, 22);
 };
-const [avatar, physics, sculpts, flesh] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'shaft', 'gob', 'upper', 'lower']), loadFlesh()]);
-const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
+const [avatar, physics, sculpts, flesh, guns] = await Promise.all([createAvatar(U, world.stencil), createPhysics(world.boxes), loadSculpts(['gun', 'shaft', 'gob', 'upper', 'lower']), loadFlesh(), loadGuns(renderer)]);
+const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, guns, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
 /* ---------- other players ---------- */
@@ -100,11 +100,9 @@ loco.onLand = v => { if (mode !== 'menu') sfx.land(Math.min(1, v / 8)); };
 loco.onPress = (i, p, at, gap, dt) => p.player ? fight.press(i, p, gap, dt) : physics.press(p, at, gap, dt); loco.onHit = (i, p, at, v) => p.player ? fight.hit(i, p, at, v) : physics.hit(p, at, v);
 const loud = p => Math.max(0, 1 - p.distanceTo(headW) / 14), ear = new V3(), side = p => { ear.setFromMatrixColumn((renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).matrixWorld, 0); const d = p.distanceTo(headW); return (p.x - headW.x) * ear.x / (d + .3) + (p.y - headW.y) * ear.y / (d + .3) + (p.z - headW.z) * ear.z / (d + .3); };
 physics.onImpact = (p, power) => { sync.thud(p, power); if (mode === 'menu') return; sfx.thud(p.kind, power * loud(p.pos), side(p.pos)); physics.holds.forEach((H, i) => { if (H?.prop === p) buzz(i, .15 + power * .6, 20 + power * 40); }); };
-physics.onBreak = (pos, vel, kind) => { sfx.crack(loud(pos), kind === 'barrel', side(pos)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(pos) < .6) buzz(i, .9, 90); };
 // a bone or a jaw breaks: a wet crack, a jolt, and it gets on your hands
 physics.onGore = (what, doll, j) => { items.gore.event(what, doll, j); sfx.gore(what, loud(j.pa), side(j.pa)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(j.pa) < 1.2) { buzz(i, 1, 110); U.uBlood.value.setComponent(i, 1); } };
-physics.onHurt = (p, at, power) => { items.injury.hurt(p, at, power); sfx.hurt(power * loud(at), side(at)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(at) < .3) buzz(i, .3 + power * .6, 45); };
-physics.onStep = (at, v) => { if (mode !== 'menu') sfx.step((.25 + v) * loud(at), side(at)); };
+physics.onHurt = (p, at, power) => { if (!p.doll.shown) { const w = at.clone().sub(p.pos).applyQuaternion(p.q.clone().invert()); waiting.push([p.doll, () => items.injury.hurt(p, w.applyQuaternion(p.q).add(p.pos), power)]); return; } items.injury.hurt(p, at, power); sfx.hurt(power * loud(at), side(at)); for (const i of [0, 1]) if (hand[i].palm.distanceTo(at) < .3) buzz(i, .3 + power * .6, 45); };
 const fight = createFight({ physics, items, players, sync, loco, camera, sfx, buzz, loud, side, tell: m => net.tell(m), me: () => ({ menu: mode === 'menu', look: net.info().look }), nameOfNo: no => { const i = net.roster.get(no); return i ? nameOf(i.name) : 'Somebody'; }, respawn: () => { const h = toWorld(headL), [x, z] = spot(); loco.pos.add(new V3(x - h.x, Math.max(0, BODY_H + .05 - h.y), z - h.z)); loco.reset(headL, handsL, toWorld); } });
 loco.held = { get 0() { return physics.holds[0] ?? fight.clutch[0]; }, get 1() { return physics.holds[1] ?? fight.clutch[1]; } }; loco.onBump = fight.bump; physics.onStruck = fight.struck;
 // a body that has only just appeared has no skin to put holes in until it has been drawn once
@@ -248,7 +246,7 @@ function tick(raw, xf) {
   for (const k of ['x', 'y']) U.uBlood.value[k] = Math.max(0, U.uBlood.value[k] - raw / 60); // wears off in a minute
   if (sync.on) sync.tick({ hidden: mode === 'menu' || !!fight.S.dead, head: headW, headQ: headQW, hands: hand.map(H => ({ palm: H.palm, q: handQuat(H.fwd, H.up, H.sent ??= new THREE.Quaternion()), curl: H.curl })), gun: items.gun.body.isFixed() ? null : items.gun });
   items.guests = players.update(raw, sync, net.roster, nameOf, world.inFront(headW) > 0); voice.update(players.all, idOf, headW, headQW); fight.update(raw); items.injury.others.length = 0; for (const p of items.guests) items.injury.others.push(p.body);
-  world.computer.update(raw); items.update(raw, headW); while (waiting.length && (waiting[0][0].shown || waiting[0][0].gone)) { const w = waiting.shift(); if (!w[0].gone) items.gore.shot(...w); }
+  world.computer.update(raw); items.update(raw, headW); while (waiting.length && (waiting[0][0].shown || waiting[0][0].gone)) { const w = waiting.shift(); if (w[0].gone) continue; if (typeof w[1] === 'function') w[1](); else items.gore.shot(...w); }
   renderer.render(scene, camera);
 }
 function placeCamera(dt) {
@@ -278,7 +276,7 @@ function deskClick() {
   const H = physics.holds[0]; if (fight.S.dead) return true; if (!H) { if (punch > 0 || !document.pointerLockElement && !fight.clutch[0]) return false; punch = PUNCH; return true; } if (H.prop === items.gun) { fire(0); return true; } if (H.prop.arm) { if (pumping <= 0) fight.trigger(0); return true; }
   const p = physics.release(0), v = Math.min(8, 60 / p.K.mass); for (const x of physics.whole(p)) x.body.setLinvel(gazeDir().multiplyScalar(v).add(loco.vel).add(new V3(0, 1.2, 0)), true); return true;
 }
-function deskPump() { const H = physics.holds[0], p = H?.prop; if (!p?.arm || pumping > 0 || p.arm.ready) return; physics.release(1); fore.copy(PUMP.at).applyQuaternion(p.q).add(p.pos); if (physics.grab(1, fore, p.q.clone(), { found: { prop: p, point: fore.clone(), dist: 0 }, patient: true })) pumping = RACK; }
+function deskPump() { const H = physics.holds[0], p = H?.prop; if (!p?.arm || p.K.arm.auto || pumping > 0 || p.arm.ready) return; physics.release(1); fore.copy(PUMP.at).applyQuaternion(p.q).add(p.pos); if (physics.grab(1, fore, p.q.clone(), { found: { prop: p, point: fore.clone(), dist: 0 }, patient: true })) pumping = RACK; }
 const rigInv = p => p.clone().sub(rig.position).applyQuaternion(rigQ.clone().invert());
 
 /* ---------- shell ---------- */
@@ -293,7 +291,7 @@ $('desk').onclick = () => { sfx.unlockAudio(); setMode('desktop'); renderer.domE
 $('menu').onclick = () => { document.exitPointerLock?.(); setMode('menu'); };
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement) return; if (mode !== 'desktop') return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyM' && net.online) voice.toggle(); if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyR') deskPump(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-8]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
+  if (e.code === 'Space' && slam <= 0) slam = .34; if (e.code === 'KeyM' && net.online) voice.toggle(); if (e.code === 'KeyV') third = !third; if (e.code === 'KeyE') deskGrab(); if (e.code === 'KeyR') deskPump(); if (e.code === 'KeyG') { const had = gunHand() === 0; physics.release(0); if (!had) deskHold(items.gun); } if (e.code === 'KeyB' && gunHand() === 0) { items.toggle(); sfx.key('channel'); } if (/^Digit[1-4]$/.test(e.code) && gunHand() === 0) items.select(+e.code[5] - 1);
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 let drag = false; const cv = renderer.domElement;

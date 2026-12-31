@@ -60,8 +60,12 @@ export function createInjuries({ avatar, flesh, U }) {
     },
     // where something that went in at `rest`, flying `dir` through the world, comes out again
     through(p, rest, dir) { const d = dirRest(p, dir), c = hide.closest(rest.clone().addScaledVector(d, p.no > 1 ? .09 : .25), .12); return c && c.n.dot(d) > .1 ? c.p : null; },
-    // blood on a living player's skin where a fist landed
-    smear(p, rest, amount) { const s = slot(p.doll), c = hide.closest(rest, .09); if (s && c) { s.coat.paint(c.p, .045, BLOOD, amount, c.n); s.coat.paint(c.p, .06, BRUISE, .8 * amount, c.n); } },
+    // a fist on a living player: a bruise that darkens with every knock, and blood when it was a hard one
+    beaten(p, rest, power) {
+      const s = slot(p.doll), c = hide.closest(rest, .09); if (!s || !c) return; const side = t.set(R1(), R1(), R1()).cross(c.n).normalize().clone();
+      s.coat.paint(c.p, .046 + .030 * power, BRUISE, .38 + .5 * power, c.n); s.coat.paint(side.multiplyScalar(.02 + R() * .02).add(c.p), .028 + .026 * power, BRUISE, .25 + .4 * power, c.n);
+      if (power > .5) s.coat.paint(c.p, .018 + .022 * power, BLOOD, .6 * power, c.n);
+    },
     // the jaw gives: split cheeks, blood from the mouth
     jaw(j) { const s = slot(j.doll); if (!s) return; for (const x of [-.055, -.03, 0, .03, .055]) s.coat.paint(new V3(x, -.075, -.055), .034, BLOOD, .6); for (const x of [-1, 1]) { s.coat.paint(new V3(x * .07, -.07, -.02), .05, BRUISE, .7); const c = hide.closest(t.set(x * .03 * R(), -.088, -.07), .05); if (c) leak(s, j.a, c.p, c.n, 8 + R() * 5, 9); } spray(j.a, new V3(0, -.075, -.075), new V3(0, -.2, -1).normalize(), 30, 1.5); },
     // some of what sprays out near you is meant for you: a velocity that gets there, or null

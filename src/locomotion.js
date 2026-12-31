@@ -16,7 +16,7 @@ export class Locomotion {
     this.bodies = []; this.loose = 0; // other players' heads and bellies [{ c, r, vel }], and for how long a blow keeps your hands from holding on
   }
   // signed distance + normal of the whole world: the infinite plane, fixed boxes, and loose props near the player.
-  // With `soft` on (head and torso) a prop only counts when it is underneath: you can stand on a crate, or shove it aside
+  // With `soft` on (head and torso) a prop only counts when it is underneath: you can stand on a ragdoll, or shove it aside
   sdf(p, n) {
     let d = p.y; n.set(0, 1, 0); this.what = 'ground'; this.hitProp = null;
     for (const b of this.boxes) {
