@@ -1,7 +1,7 @@
 // Voice chat. Your microphone is packed as Opus and goes the same way as your hands do: to the host, who passes it on. So no
 // player ever connects to anybody but the host. Each voice comes out of the ape it belongs to and fades with distance.
 export const VOICE = 3, NEAR = 1.2, FAR = 30; const HEAD = 6, BIGGEST = 500, HANG = 15, LEAD = 3, RATE = 48000, KIND = { codec: 'opus', sampleRate: RATE, numberOfChannels: 1 };
-const WORKLET = new URL('./voice-worklet.js?v=21', import.meta.url);
+const WORKLET = new URL('./voice-worklet.js?v=22', import.meta.url);
 
 // one packet: type, who (filled in on the way), a running number, 1 when somebody starts talking, then 20 ms of Opus
 export function pack(seq, first, bytes) { const b = new Uint8Array(HEAD + bytes.length), v = new DataView(b.buffer); v.setUint8(0, VOICE); v.setUint16(3, seq & 65535); v.setUint8(5, first ? 1 : 0); b.set(bytes, HEAD); return b.buffer; }

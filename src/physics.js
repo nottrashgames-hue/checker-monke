@@ -1,29 +1,30 @@
 // The guns and ragdolls you can hold, throw and shoot. Pure simulation, no rendering, so it runs in Node for the tests.
 import RAPIER from 'rapier';
 import { Vector3 as V3, Quaternion as Q, Matrix4 as M4 } from 'three';
-import { DOLL, DOLL_AT, HINGE } from './doll.js';
+import { DOLL, DOLL_AT, CUT, ELBOW, limbShape } from './doll.js';
 import { ground } from './ground.js';
 export { DOLL };
 
 const G = 9.8, MAX_PROPS = 24, REACH = .10, BREAK_GRIP = .75;
-const ARM_FORCE = 320, ARM_TORQUE = 20;             // what one hand can do (N, Nm). This is the whole weight system: heavy things use it all up
+const ARM_FORCE = 320, ARM_TORQUE = 20;             // what one hand can do (N, Nm) with a body. Guns weigh nothing in your hands: they are part of the hand (see `guide`)
 const box = (hx, hy, hz, x = 0, y = 0, z = 0) => ({ t: 'box', h: [hx, hy, hz], p: [x, y, z] });
 export const KINDS = {
-  // `arm`: where the shot and the empty case come out, how many pellets and how wide, the least time between shots (ms), what
-  // one pellet takes off a hundred by part, how hard it pushes what it hits, and the kick
+  // `arm`: where the shot and the empty case come out, how many pellets and how wide, the least time between shots (ms),
+  // how hard it pushes what it hits, and the kick. `probe`: the points of a held gun that rest on the ground and on trees [x, y, z, radius]
   shotgun: { name: 'Shotgun', mass: 3.2, bottom: .14, grip: [.034, -.012, .094], tilt: .72, shapes: [box(.015, .028, .215, 0, .022, -.325), box(.019, .036, .085, 0, .020, -.025), box(.017, .030, .040, 0, -.018, .102), box(.018, .044, .105, 0, -.036, .240)],
-    arm: { muzzle: new V3(0, .036, -.546), port: new V3(.022, .033, -.038), pellets: 9, spread: .055, gap: 300, hurt: [15, 28, 8, 7, 6, 8, 7, 6], push: .42, kick: 2.1, back: 1.7 } },
+    arm: { muzzle: new V3(0, .036, -.546), port: new V3(.022, .033, -.038), pellets: 9, spread: .055, gap: 300, push: .42, kick: 1, back: 1.7 },
+    probe: [[0, .036, -.535, .014], [0, .024, -.42, .018], [0, .004, -.28, .022], [0, .010, -.10, .022], [0, -.040, .10, .012], [0, -.012, .335, .020], [0, -.066, .330, .016]] },
   pistol: { name: 'Pistol', mass: 1.1, bottom: .10, grip: [.034, -.040, .036], shapes: [box(.012, .015, .095, 0, .027, -.048), box(.011, .008, .070, 0, .007, -.020), box(.015, .042, .024, 0, -.046, .038)],
-    arm: { auto: true, muzzle: new V3(0, .028, -.147), port: new V3(.012, .034, -.036), pellets: 1, spread: .004, gap: 110, hurt: [34, 75, 20, 17, 14, 20, 17, 14], push: 1.5, kick: .62, back: .45 } },
-  gun: { name: 'Spawn gun', grip: [.034, -.032, .030], mass: .6, bottom: .10, shapes: [box(.024, .034, .115, 0, .022, -.055), box(.017, .046, .021, 0, -.045, .032)] },
+    arm: { auto: true, muzzle: new V3(0, .028, -.147), port: new V3(.012, .034, -.036), pellets: 1, spread: .004, gap: 110, push: 1.5, kick: .55, back: .45 }, probe: [[0, .028, -.135, .013], [0, .030, .040, .013], [0, -.076, .040, .014]] },
+  gun: { name: 'Spawn gun', grip: [.034, -.032, .030], mass: .6, bottom: .10, shapes: [box(.024, .034, .115, 0, .022, -.055), box(.017, .046, .021, 0, -.045, .032)], probe: [[0, .022, -.150, .022], [0, .026, .044, .024], [0, -.076, .034, .016]] },
 };
 // the shotgun's sliding fore-end: where it sits, and how far back it goes
 export const PUMP = { at: new V3(0, .006, -.300), travel: .085 }; export const SLIDE = .046; // how far the pistol's slide comes back
 KINDS.doll = { name: 'Ragdoll', mass: Math.round(DOLL.parts.reduce((m, p) => m + p.K.mass, 0)), bottom: .47 };
-const CROOKED = .62; // how far a broken bone sets out of line
+KINDS.limb = { name: 'Arm', ...limbShape(.2), mass: .8 }; KINDS.rope = { name: 'Rope', mass: .6, bottom: .02, soft: true, note: '2.4 m', shapes: [{ t: 'cyl', round: true, h: [.03, .03, .03], p: [0, 0, 0] }] }; // how a rope moves is in rope.js
 const MAX_DOLLS = 4;
 const g = (member, filter) => (member << 16) | filter, STATIC = 1, PROP = 2, TORSO = 4, HELD = 8;
-const GROUP = { fixed: g(STATIC, 0xffff), prop: g(PROP, 0xffff), held: g(HELD, STATIC | PROP | HELD), torso: g(TORSO, PROP) };
+const GROUP = { fixed: g(STATIC, 0xffff), prop: g(PROP, 0xffff), held: g(HELD, STATIC | PROP | HELD), none: 0, torso: g(TORSO, PROP) };
 
 // the same land and the same trees and rocks that src/forest.js describes, as Rapier shapes
 const landShape = m => { const n = Math.sqrt(m.H.length), h = new Float32Array(m.H.length); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[i * n + j] = m.H[j * n + i]; return RAPIER.ColliderDesc.heightfield(n - 1, n - 1, h, { x: m.size, y: 1, z: m.size }); };
@@ -43,7 +44,7 @@ class Physics {
   constructor(statics) {
     this.world = new RAPIER.World({ x: 0, y: -G, z: 0 }); this.world.integrationParameters.numSolverIterations = 4;
     this.props = []; this.holds = [null, null]; this.id = 0; this.time = 0;
-    this.onImpact = this.onRelease = this.onHurt = null; this.onSpawn = this.onGone = this.onWound = this.onBruise = this.onClaim = this.onDrive = null; this.looks = Math.floor(Math.random() * 7); this.fixed = new Set();
+    this.onImpact = this.onRelease = this.onHurt = null; this.onSpawn = this.onGone = this.onSever = this.onBruise = this.onClaim = this.onDrive = null; this.looks = Math.floor(Math.random() * 7); this.fixed = new Set();
     const fix = (desc) => { const col = this.world.createCollider(desc.setFriction(1).setCollisionGroups(GROUP.fixed)); this.fixed.add(col.handle); return col; };
     this.fix = fix; this.built = new Set(); this.cells = new Map(); fix(ground.map ? landShape(ground.map) : new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 1, z: 0 })));
     for (const s of statics) fix(RAPIER.ColliderDesc.cuboid(s.h.x, s.h.y, s.h.z).setTranslation(s.c.x, s.c.y, s.c.z).setRotation(qa.setFromAxisAngle(a.set(0, 1, 0), s.yaw)));
@@ -52,16 +53,16 @@ class Physics {
     this.world.createCollider(RAPIER.ColliderDesc.capsule(.13, .10).setCollisionGroups(GROUP.torso).setFriction(.2), this.torso);
   }
 
-  spawn(kind, pos, quat = new Q(), { fixed = false, theirs = false, pose = null, tint = null } = {}) {
-    const p = kind === 'doll' ? this.makeDoll(pos, quat, pose, tint) : this.make(kind, KINDS[kind], pos, quat, fixed);
-    if (KINDS[kind].arm) p.arm = { ready: true, slide: 0, back: false, z0: 0, wait: 0 };
+  spawn(kind, pos, quat = new Q(), { fixed = false, theirs = false, pose = null, tint = null, off = null, limb = null } = {}) {
+    const p = kind === 'doll' ? this.makeDoll(pos, quat, pose, tint) : this.make(kind, limb ? limbShape(limb.t) : KINDS[kind], pos, quat, fixed || !!KINDS[kind].soft); if (p.K.soft) this.regroup(p); if (limb) p.limb = limb; off?.forEach((t, i) => t < 5 && this.sever(p.doll, i, t));
+    if (KINDS[kind]?.arm) p.arm = { ready: true, slide: 0, back: false, z0: 0, wait: 0 };
     if (theirs) return p; if (kind !== 'gun') { this.onSpawn?.(p); const loose = this.things.filter(x => x !== p && !this.isHeld(x)), dolls = loose.filter(x => x.doll); if (p.doll && dolls.length >= MAX_DOLLS) this.remove(dolls[0]); else if (loose.length >= MAX_PROPS) this.remove(loose[0]); }
     return p;
   }
   // everything spawned, a ragdoll counting once
   get things() { return this.props.filter(p => p.kind !== 'gun' && (!p.doll || p.doll.parts[0] === p)); }
   makeDoll(pos, quat, pose, tint) {
-    const doll = { id: this.id, parts: [], quiet: 0, low: {}, breaks: [], look: this.looks++, tint };
+    const doll = { id: this.id, parts: [], quiet: 0, off: [9, 9], torn: [0, 0], bound: null, look: this.looks++, tint };
     for (const d of DOLL.parts) { const p = this.make('doll', d.K, d.c.clone().sub(DOLL_AT).applyQuaternion(quat).add(pos), quat.clone().multiply(d.r0), false); p.doll = doll; p.body.setAngularDamping(1.6); doll.parts.push(p); }
     doll.limits = []; doll.joints = []; const whole = [...doll.parts]; doll.parts.forEach((p, i) => { p.no = i; p.lump = whole; });
     for (const j of DOLL.joints) {
@@ -71,33 +72,26 @@ class Physics {
       doll.joints.push({ no: doll.joints.length, a: doll.parts[j.a], b: doll.parts[j.b], at, data, link });
       if (j.max) doll.limits.push({ no: doll.joints.length - 1, a: doll.parts[j.a], b: doll.parts[j.b], max: j.max, rest: inB.clone().multiply(A.r0) });
     }
-    doll.jaw = { no: -2, doll, a: doll.parts[1], at: HINGE.clone().sub(DOLL.parts[1].c), state: 'in', pa: new V3(), open: 0, roll: 0, vo: 0, vr: 0, turn: new Q(), slip: new V3(), way: Math.random() < .5 ? -1 : 1, front: 9 };
     pose?.forEach((w, i) => { const p = doll.parts[i]; p.body.setTranslation(w.pos, true); p.body.setRotation(w.q, true); if (w.vel) p.body.setLinvel(w.vel, true); this.refresh(p); }); // somebody fell over just as they were
     return doll.parts[0];
   }
   ray(from, dir) { return new RAPIER.Ray(from, dir); }
-  /* ---- breaking bones ----
-     A limb that is hit hard enough, or bent across your hands like a stick, breaks in the middle. Its lower half becomes a
-     part of its own that keeps the same frame, so everything fixed to the limb stays where it was. `out` is where the bone comes through. */
-  crack(p, out) {
-    const doll = p.doll, no = p.no; if (!doll || p.dead || ![2, 3, 5, 6].includes(no) || doll.low[no]) return false; const [r, H] = p.K.shapes[0].h, part = s => ({ ...p.K, mass: p.K.mass / 2, shapes: [{ t: 'cyl', round: true, h: [r, H / 2 + .006, r], p: [0, s * H / 2, 0] }] }), group = p.colliders[0].collisionGroups(), up = part(-1), down = part(1);
-    this.fit(p, up); const low = this.make('doll', down, p.pos, p.q, false); Object.assign(low, { doll, no, lump: p.lump, free: p.free, letgo: p.letgo, half: true }); low.body.setAngularDamping(5); low.body.setLinvel(p.vel, true); low.body.setAngvel(p.w, true); p.lump.push(low); doll.parts.push(low); doll.low[no] = low; for (const x of [p, low]) x.colliders.forEach(c => c.setCollisionGroups(group));
-    for (const j of doll.joints) if (j.a === p) { j.a = low; this.world.removeImpulseJoint(j.link, true); j.link = this.world.createImpulseJoint(j.data, j.a.body, j.b.body, true); j.link.setContactsEnabled(false); } for (const l of doll.limits) if (l.a === p) l.a = low;
-    for (const h of this.holds) if (h?.prop === p && h.la.y > 0) h.prop = low; const o = (out ? out.clone() : new V3(Math.random() - .5, .3, Math.random() - .5)).applyQuaternion(p.q.clone().invert()); o.y = 0; if (o.lengthSq() < 1e-6) o.set(1, 0, 0); o.normalize();
-    // it sets crooked and stays that way: no swinging about like a rope
-    const mid = new V3(), kink = new Q().setFromUnitVectors(Y1, o.clone().multiplyScalar(-Math.sin(CROOKED)).add(new V3(0, Math.cos(CROOKED), 0))), link = this.world.createImpulseJoint(RAPIER.JointData.fixed(mid, kink, mid, new Q()), p.body, low.body, true); link.setContactsEnabled(false); low.body.setRotation(low.q.copy(p.q).multiply(kink), true); this.refresh(low); for (const h of this.holds) if (h?.prop === low) { h.la.applyQuaternion(kink.clone().invert()); h.rel.multiply(kink); h.hq.copy(h.rel).invert(); }
-    const br = { no: 90 + no, limb: no, doll, a: p, b: low, at: mid, link, state: 'broken', out: o, pa: new V3() }; doll.breaks.push(br); if (p.remote) this.setRemote(p, true, p.theirs); this.onWound?.('break', doll, br); this.gore('break', doll, br); return true;
+  /* ---- arms that come off ----
+     `t` is how far down from the shoulder it was cut. What is past the cut no longer touches anything and is not drawn; the stump hangs */
+  sever(doll, side, t) {
+    if (doll.gone || doll.off[side] < 5) return false; t = doll.off[side] = Math.max(CUT[0], Math.min(CUT[1], t)); const u = 2 + side * 3, k = t < ELBOW ? u : u + 1, p = doll.parts[k], [r] = p.K.shapes[0].h, from = k === u ? 0 : ELBOW, len = t - from; this.bind(doll, false);
+    for (let i = k + 1; i < u + 3; i++) { const x = doll.parts[i]; x.cut = true; this.holds.forEach((h, j) => h?.prop === x && this.release(j)); this.fit(x, { ...x.K, mass: .05, shapes: [{ t: 'cyl', round: true, h: [.03, .03, .03], p: [0, 0, 0] }] }); this.regroup(x); x.body.setLinearDamping(4); x.body.setAngularDamping(8); } // so that it comes to rest
+    this.fit(p, { ...p.K, mass: Math.max(.08, p.K.mass * len / .31), shapes: [{ t: 'cyl', round: true, h: [r, Math.max(r, len / 2), r], p: [0, from + len / 2 - (k === u ? .155 : .465), 0] }] }); this.regroup(p); this.onSever?.(doll, side, t); return true;
   }
-  // a knock: bruises, and cuts or breaks if it is bad enough. power 0..1+
-  hurt(p, at, power, push) {
-    if (!p.doll || p.dead || power < .10 || (p.sore ?? -1) > this.time) return; p.sore = this.time + .16; this.onHurt?.(p, at, Math.min(1.2, power)); this.onBruise?.(p, at, Math.min(1.2, power)); if (p.no === 1 && power > .62 && p.doll.jaw.state === 'in') { const l = d.copy(at).sub(p.pos).applyQuaternion(qa.copy(p.q).invert()); if (l.y < -.035 && l.z < -.02) this.unjaw(p.doll); } if (power > .98) this.crack(p, push);
+  // the arm that came off, from the parts it was: a thing of its own
+  dropArm(parts, side, t, vel, look) { const f = parts[3 + side * 3]; const p = this.spawn('limb', f.pos.clone().add(a.set(0, -.155, 0).applyQuaternion(f.q)), f.q.clone(), { limb: { side, t, ...look } }); p.body.setLinvel(vel, true); p.body.setAngvel({ x: vel.z * 2, y: 3 * (Math.random() - .5), z: -vel.x * 2 }, true); return p; }
+  // both hands tied together
+  bind(doll, on) {
+    if (!on) { if (doll.bound) this.world.removeImpulseJoint(doll.bound, true); doll.bound = null; return; } if (doll.bound || doll.off.some(t => t < 5)) return;
+    const [A, B] = [doll.parts[4], doll.parts[7]]; doll.bound = this.world.createImpulseJoint(RAPIER.JointData.rope(.082, a.set(0, -.03, 0).clone(), b.set(0, -.03, 0).clone()), A.body, B.body, true);
   }
-  // a hard blow to the chin breaks the jaw: then it hangs open. `front` is how far its edge has split
-  unjaw(doll) { const j = doll.jaw; if (j.state !== 'in') return; j.state = 'broken'; j.front = -.046; j.vo = -9; j.vr = j.way * 4; this.onWound?.('jawbreak', doll, j); this.gore('jawbreak', doll, j); }
-  loll(j, dt) { // hangs from its hinge, always wanting to point down
-    const g = a.set(0, -1, 0).applyQuaternion(qa.copy(j.a.q).invert()), to = -.50 + Math.max(-.16, Math.min(.16, g.z * -.16)), lim = .24 + .76 * Math.min(1, Math.max(0, (j.front + .06) / .075)), tr = j.way * .17 + g.x * .12;
-    j.vo += ((Math.max(-lim, to) - j.open) * 130 - j.vo * 10) * dt; j.vr += ((tr - j.roll) * 130 - j.vr * 10) * dt; j.open = Math.max(-1.0, Math.min(.02, j.open + j.vo * dt)); j.roll = Math.max(-.45, Math.min(.45, j.roll + j.vr * dt)); j.turn.setFromAxisAngle(a.set(1, 0, 0), j.open).multiply(qa.setFromAxisAngle(a.set(0, 0, 1), j.roll)); j.slip.set(j.way * .005, -.007, -.002).multiplyScalar(Math.min(1, -j.open * 3));
-  }
+  // a knock leaves a bruise. power 0..1+
+  hurt(p, at, power) { if (!p.doll || p.dead || p.cut || power < .10 || (p.sore ?? -1) > this.time) return; p.sore = this.time + .16; this.onHurt?.(p, at, Math.min(1.2, power)); this.onBruise?.(p, at, Math.min(1.2, power)); }
   // ball joints only bend so far: past that the two parts are turned back towards each other
   stiffen(doll, dt) {
     for (const { no, a: A, b: B, max, rest } of doll.limits) {
@@ -118,24 +112,17 @@ class Physics {
     const want = p.distanceTo(q), have = H.anchor.distanceTo(K.anchor); if (want < 1e-3) return [p, q]; this.gap ??= { have, sep: Math.min(want, have) }; const g = this.gap; g.have += (have - g.have) * Math.min(1, dt * 22);
     g.sep = want < g.sep ? want : Math.min(want, g.sep + dt * (H.prop === K.prop ? .34 : 3), g.have + .022); const m = p.clone().add(q).multiplyScalar(.5), h = p.clone().sub(q).multiplyScalar(g.sep / want / 2); return [m.clone().add(h), m.sub(h)];
   }
-  // two hands on one arm, bending it where it has no joint
-  bend(targets, dt) {
-    const [H, K] = this.holds; this.pull = 0; if (!H || !K || H.prop !== K.prop || !H.prop.doll) return false;
-    const arm = p => p.no > 4 ? 2 : p.no > 1 ? 1 : 0, A = arm(H.prop); if (!A || A !== arm(K.prop)) { this.bent = 0; return false; }
-    const want = [H, K].map((h, i) => Y1.clone().applyQuaternion(h.rel).applyQuaternion(targets[i].quat)), p = H.prop, e = want[0].angleTo(want[1]);
-    if (p.no % 3 === 1 || p.doll.low[p.no]) { this.bent = 0; return false; } this.bent = e > .80 ? (this.bent ?? 0) + dt : 0; if (e > .35) this.pull = Math.max(this.pull, Math.min(1, e)); if (this.bent < .10) return false;
-    const bow = want[0].clone().sub(want[1]).multiplyScalar(H.la.y < K.la.y ? 1 : -1); this.bent = 0; return this.crack(p, bow.lengthSq() > .01 ? bow : null);
-  }
   /* ---- other players' things ----
      Everything loose belongs to whoever touched it last, and only they work out how it moves. For the rest of us it is a
      solid thing that goes where we are told (sync.js). `theirs` is on while they have it in their hands. */
   setRemote(p, on, theirs = false) {
-    for (const x of p.doll ? p.doll.parts : [p]) { if (x.dead) continue; x.theirs = on && theirs; x.free = 0; x.letgo = undefined; x.colliders.forEach(c => c.setCollisionGroups(x.theirs ? GROUP.held : GROUP.prop)); if (!!x.remote === on) continue; x.remote = on;
+    for (const x of p.doll ? p.doll.parts : [p]) { if (x.dead) continue; x.theirs = on && theirs; x.free = 0; x.letgo = undefined; this.regroup(x); if (!!x.remote === on) continue; x.remote = on; if (x.K.soft) continue;
       if (on) x.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true); else { const v = x.vel.clampLength(0, 14), w = x.w.clampLength(0, 30); x.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); x.body.setLinvel(v, true); x.body.setAngvel(w, true); } }
   }
   // move one of their parts along. Far jumps are made at once, so nothing in between gets swept away
-  carry(x, pos, q) { if (x.pos.distanceToSquared(pos) > 1) { x.body.setTranslation(pos, true); x.body.setRotation(q, true); } x.body.setNextKinematicTranslation(pos); x.body.setNextKinematicRotation(q); }
-  gore(what, doll, j) { j.pa.copy(j.at).applyQuaternion(j.a.q).add(j.a.pos); this.onGore?.(what, doll, j); }
+  carry(x, pos, q) { if (x.K.soft) return; if (x.pos.distanceToSquared(pos) > 1) { x.body.setTranslation(pos, true); x.body.setRotation(q, true); } x.body.setNextKinematicTranslation(pos); x.body.setNextKinematicRotation(q); }
+  // what it can touch right now. A gun in somebody's hand only meets the ground and the trees, through that hand
+  regroup(x, held = this.isHeld(x) || x.free > 0) { const k = x.cut || x.K.soft || x.K.grip && this.isHeld(x) ? GROUP.none : held ? GROUP.held : GROUP.prop; x.colliders.forEach(c => c.setCollisionGroups(k)); }
   make(kind, K, pos, quat, fixed) {
     const desc = fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic();
     const body = this.world.createRigidBody(desc.setTranslation(pos.x, pos.y, pos.z).setRotation(quat).setCcdEnabled(true).setAngularDamping(.4).setLinearDamping(.05));
@@ -161,7 +148,7 @@ class Physics {
   clear(which = () => true) { for (const p of [...this.props]) if (p.kind !== 'gun' && !this.isHeld(p) && which(p)) this.remove(p); }
   reset() { this.release(0); this.release(1); for (const p of [...this.props]) this.remove(p); }
   isHeld(p) { return p.theirs || this.holds.some(h => h && (h.prop === p || p.doll && h.prop.lump === p.lump)); }
-  whole(p) { return p.lump ?? [p]; } // everything still attached to it
+  whole(p) { return p.lump ?? [p]; } // everything attached to it
 
   refresh(p) {
     p.pos.copy(p.body.translation()); p.q.copy(p.body.rotation()); p.vel.copy(p.body.linvel()); p.w.copy(p.body.angvel());
@@ -178,7 +165,7 @@ class Physics {
   nearest(palm, reach = REACH, keen = null) {
     let best = null;
     for (const p of this.props) {
-      if (p.pos.distanceToSquared(palm) > 1) continue;
+      if (p.cut || p.K.soft || p.pos.distanceToSquared(palm) > 1) continue;
       for (const col of p.colliders) { const r = col.projectPoint(palm, true); if (!r) continue; const dist = r.isInside ? 0 : a.copy(r.point).distanceTo(palm), s = dist - (p.K.grip ? .04 : p === keen ? .06 : p.doll && p.no < 2 ? .045 : 0); /* an arm hangs in front of the chest's side: the chest wins when it is just as close at hand */ if (dist < reach && (!best || s < best.s)) best = { prop: p, dist, s, point: new V3().copy(r.point) }; }
     }
     return best;
@@ -188,16 +175,31 @@ class Physics {
     const o = this.holds[1 - i]; let main = !!p.K.grip; if (p.arm && !p.K.arm.auto && a.copy(palm).sub(p.pos).applyQuaternion(qa.copy(p.q).invert()).z < -.14) main = false; // a hand on the fore-end works the pump
     if (main) { // always sits in the hand the right way round
       H.main = true; if (o?.prop === p && (o.main || !p.arm)) this.release(1 - i);
-      if (p.body.isFixed()) p.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
       H.la.set((i ? -1 : 1) * p.K.grip[0], p.K.grip[1], p.K.grip[2]);
     } else {
       const inv = qa.copy(p.q).invert(), out = b.copy(palm).sub(found.point); if (found.dist > 1e-4) H.la.copy(found.point).addScaledVector(out.normalize(), Math.min(.022, found.dist)); else H.la.copy(palm);
       H.la.sub(p.pos).applyQuaternion(inv); H.rel.copy(quat).invert().multiply(p.q);
     }
-    H.hq.copy(H.rel).invert(); if (main && p.K.tilt) H.hq.multiply(new Q().setFromAxisAngle(new V3(1, 0, 0), -p.K.tilt)); /* the hand lies along the slope of the stock; the gun still points where the hand would */ this.anchor(H); this.holds[i] = H; for (const x of this.whole(p)) x.colliders.forEach(col => col.setCollisionGroups(GROUP.held)); p.body.wakeUp(); return H;
+    H.hq.copy(H.rel).invert(); if (main && p.K.tilt) H.hq.multiply(new Q().setFromAxisAngle(new V3(1, 0, 0), -p.K.tilt)); /* the hand lies along the slope of the stock; the gun still points where the hand would */ this.anchor(H); this.holds[i] = H; for (const x of this.whole(p)) this.regroup(x); if (p.K.grip) { p.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true); H.pace = new V3(); H.spin = new V3(); } p.body.wakeUp(); return H;
   }
   anchor(H) { return H.anchor.copy(H.la).applyQuaternion(H.prop.q).add(H.prop.pos); }
-  release(i) { const H = this.holds[i]; if (!H) return; this.holds[i] = null; if (!this.isHeld(H.prop)) for (const x of this.whole(H.prop)) { x.free = .35; x.letgo = .15; } this.onRelease?.(H, i); return H.prop; }
+  release(i) { const H = this.holds[i]; if (!H) return; const lead = this.lead(H.prop); this.holds[i] = null; if (H.prop.K.grip && !this.holds.some(h => h?.prop === H.prop) && !H.prop.remote) { const p = H.prop; p.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); p.body.setLinvel(p.vel.copy(lead.pace).clampLength(0, 14), true); p.body.setAngvel(p.w.copy(lead.spin).clampLength(0, 20), true); }
+    if (!this.isHeld(H.prop)) for (const x of this.whole(H.prop)) { x.free = .35; x.letgo = .15; this.regroup(x); } this.onRelease?.(H, i); return H.prop; }
+  /* ---- guns in the hand ----
+     They weigh nothing and never lag: a held gun is where the hand is, turned the way the hand is. What stops the hand is the
+     ground, a tree or a rock touching any of the gun's `probe` points, which src/locomotion.js treats just like the palm */
+  lead(p) { return this.holds.find(h => h?.prop === p && h.main) ?? this.holds.find(h => h?.prop === p); }
+  // before the hands are worked out: where the gun's points are from each hand that carries one
+  guide(targets) {
+    const pump = this.pumpAim(targets); this.holds.forEach((H, i) => { if (!H) return; const p = H.prop; if (!p.K.grip || this.lead(p) !== H) { H.probes = null; return; }
+      const q = qa.copy(H === pump?.main ? pump.quat : targets[i].quat).multiply(H.rel); H.probes ??= p.K.probe.map(x => ({ at: new V3(...x), o: new V3(), r: x[3] })); for (const x of H.probes) x.o.copy(x.at).sub(H.la).applyQuaternion(q); });
+  }
+  recoil(p, k) { const H = this.lead(p); if (H) H.kick = Math.min(1.3, (H.kick ?? 0) + k); }
+  wield(H, target, quat, dt) {
+    const p = H.prop, q = quat.clone().multiply(H.rel), k = H.kick = (H.kick ?? 0) * Math.exp(-13 * dt); if (k > .002) q.multiply(qb.setFromAxisAngle(a.set(1, 0, 0), k * .16)); const pos = new V3().copy(H.la).applyQuaternion(q).negate().add(target); if (k > .002) pos.add(a.set(0, 0, k * .030).applyQuaternion(q));
+    const f = 1 - Math.exp(-dt * 30), dq = q.clone().multiply(qb.copy(p.q).invert()); if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w); const s = Math.hypot(dq.x, dq.y, dq.z); if (H.age > 0) { H.pace.lerp(a.copy(pos).sub(p.pos).divideScalar(dt).clampLength(0, 20), f); H.spin.lerp(a.set(dq.x, dq.y, dq.z).multiplyScalar(s > 1e-6 ? 2 * Math.atan2(s, dq.w) / s / dt : 0).clampLength(0, 40), f); }
+    if (p.pos.distanceToSquared(pos) > 1) { p.body.setTranslation(pos, true); p.body.setRotation(q, true); } p.body.setNextKinematicTranslation(pos); p.body.setNextKinematicRotation(q);
+  }
   // just let go of: hands pass through it until they are clear, so opening your fingers never bats it away
   settle(p, targets, dt) {
     if (p.letgo > 0) p.letgo -= dt; const parts = this.whole(p), gap = (at, x) => Math.min(...x.colliders.map(col => { const r = col.projectPoint(at, true); return r.isInside ? 0 : a.copy(r.point).distanceTo(at); }));
@@ -209,24 +211,27 @@ class Physics {
   /* ---- the shotgun ----
      One hand on the grip, the other on the fore-end: the two together aim it, and once it has been fired the fore-end slides
      back and forth with that hand. It only counts when it goes all the way back and all the way home again. */
+  pumpAim(targets) { // the two hands together: which way it points, and how far apart they are
+    const [H, K] = this.holds; if (!H || !K || H.prop !== K.prop || !H.prop.arm || H.prop.K.arm.auto || !H.main === !K.main) return null; const i = H.main ? 0 : 1, main = this.holds[i], fore = this.holds[1 - i], p = main.prop, T = targets[i], F = targets[1 - i];
+    const local = PUMP.at.clone().setY(PUMP.at.y - .02).sub(main.la), way = F.pos.clone().sub(T.pos), z = way.length(), up = Y1.clone().applyQuaternion(T.quat); if (z < .08) way.set(0, 0, -1).applyQuaternion(p.q);
+    const frame = (f, u) => { const z = f.clone().normalize().negate(), x = u.clone().cross(z).normalize(); return new Q().setFromRotationMatrix(new M4().makeBasis(x, z.clone().cross(x), z)); }; return { main, fore, p, F, z, quat: frame(way, up).multiply(frame(local, Y1).invert()) };
+  }
   pumping(targets, dt) {
     const [H, K] = this.holds; for (const h of this.holds) if (h) h.fore = false; for (const p of this.props) if (p.arm && p.K.arm.auto) { p.arm.slide = Math.max(0, p.arm.slide - dt * 13); p.arm.ready = (p.arm.wait -= dt) <= 0; } else if (p.arm && !p.remote && !(H?.prop === p && K?.prop === p)) this.slide(p, p.arm.back ? 1 : 0);
-    if (!H || !K || H.prop !== K.prop || !H.prop.arm || H.prop.K.arm.auto || !H.main === !K.main) return null; const i = H.main ? 0 : 1, main = this.holds[i], fore = this.holds[1 - i], p = main.prop, A = p.arm, T = targets[i], F = targets[1 - i]; fore.fore = true;
-    const local = PUMP.at.clone().setY(PUMP.at.y - .02).sub(main.la), way = F.pos.clone().sub(T.pos), up = Y1.clone().applyQuaternion(T.quat); if (way.length() < .08) way.set(0, 0, -1).applyQuaternion(p.q);
-    const frame = (f, u) => { const z = f.clone().normalize().negate(), x = u.clone().cross(z).normalize(); return new Q().setFromRotationMatrix(new M4().makeBasis(x, z.clone().cross(x), z)); }, quat = frame(way, up).multiply(frame(local, Y1).invert());
-    const z = way.length(); if (A.ready || fore.age < .02) A.z0 = z; else A.z0 = Math.max(A.z0, z); this.slide(p, A.ready ? 0 : Math.min(1, Math.max(0, (A.z0 - z) / PUMP.travel))); // locked until it has been fired
+    const aim = this.pumpAim(targets); if (!aim) return null; const { main, fore, p, F, z, quat } = aim, A = p.arm; fore.fore = true;
+    if (A.ready || fore.age < .02) A.z0 = z; else A.z0 = Math.max(A.z0, z); this.slide(p, A.ready ? 0 : Math.min(1, Math.max(0, (A.z0 - z) / PUMP.travel))); // locked until it has been fired
     fore.la.copy(PUMP.at); fore.la.y -= .02; fore.la.z += A.slide * PUMP.travel; fore.rel.copy(F.quat).invert().multiply(p.q); fore.hq.copy(fore.rel).invert(); return { main, fore, quat };
   }
   slide(p, k) { const A = p.arm; A.slide = k; if (A.ready) return; if (!A.back && k > .92) { A.back = true; this.onRack?.(p, false); } else if (A.back && k < .10) { A.back = false; A.ready = true; this.onRack?.(p, true); } }
   // where a pellet goes: { point, normal, dist, prop }, or null. It passes whoever fired it
   pellet(from, dir, far) {
     if (ground.map) { const keys = new Set(); for (let l = 0; l <= far + 8; l += 8) for (const k of ground.map.around(from.x + dir.x * l, from.z + dir.z * l, 9)) keys.add(k); let more = false; for (const k of keys) for (const s of this.solidsIn(k)) if (!s.col && meets(s, from, dir, far)) more = this.harden(s); if (more) this.world.updateSceneQueries(); } // far trees stop shots too
-    const own = this.holds.map(h => h?.prop), r = this.world.castRayAndGetNormal(new RAPIER.Ray(from, dir), far, true, undefined, undefined, undefined, undefined, c => { const p = this.byCollider?.get(c.handle); return p ? !own.some(o => o && (o === p || o.lump && o.lump === p.lump)) && p.kind !== 'gun' : this.fixed.has(c.handle); });
+    const own = this.holds.map(h => h?.prop), r = this.world.castRayAndGetNormal(new RAPIER.Ray(from, dir), far, true, undefined, undefined, undefined, undefined, c => { const p = this.byCollider?.get(c.handle); return p ? !p.cut && !own.some(o => o && (o === p || o.lump && o.lump === p.lump)) && p.kind !== 'gun' : this.fixed.has(c.handle); });
     if (!r) return null; const dist = r.timeOfImpact ?? r.toi; return { dist, point: new V3().copy(from).addScaledVector(dir, dist), normal: new V3().copy(r.normal), prop: this.byCollider?.get(r.collider.handle) ?? null };
   }
   // n pellets went into it here, each pushing this hard
   blast(p, at, dir, n, push = .42) {
-    if (p.dead) return; if (p.remote && !p.theirs) this.onClaim?.(p); if (p.doll && n > 2) { if (p.no === 1) this.unjaw(p.doll); else this.crack(p, dir.clone().negate()); }
+    if (p.dead) return; if (p.remote && !p.theirs) this.onClaim?.(p);
     if (!p.remote && !p.body.isFixed()) p.body.applyImpulseAtPoint(dir.clone().multiplyScalar(n * push).add(a.set(0, n * push * .2, 0)), at, true);
   }
   // change in velocity at a point per unit impulse along n
@@ -255,12 +260,12 @@ class Physics {
   hit(p, at, vel) {
     if (p.dead) return 0; if (p.theirs) return 0; if (p.remote) this.onClaim?.(p);
     const v = b.copy(vel).clampLength(0, 9).sub(this.velocityAt(p, at, d)), s = v.length(); if (s < .4 || p.body.isFixed()) return s;
-    if (p.doll) this.hurt(p, new V3().copy(at), (s - 1.2) / 4.5, new V3().copy(vel)); if (p.dead) return s;
+    if (p.doll) this.hurt(p, new V3().copy(at), (s - 1.2) / 4.5);
     p.body.applyImpulseAtPoint(b.copy(vel).clampLength(0, 9).sub(this.velocityAt(p, at, d)).multiplyScalar(p.K.mass * (p.doll ? .6 : .34)), at, true); return s;
   }
 
-  // hurt by hitting something, or being hit by it (dealt with after the step, since breaking a bone changes the bodies)
-  sting(p, at, dv, way) { const power = (dv - 3.2) / 6; if (power > .10) (this.stings ??= []).push([p, new V3().copy(at), power, way]); }
+  // hurt by hitting something, or being hit by it (dealt with after the step)
+  sting(p, at, dv) { const power = (dv - 3.2) / 6; if (power > .10) (this.stings ??= []).push([p, new V3().copy(at), power]); }
   // Trees and rocks are only solid in here while a player, a prop or a shot is near them: thousands at once would slow every step
   build(head) {
     if (!ground.map) return; this.turn = (this.turn ?? -1) + 1; if (this.turn % 6 === 0) { this.solidify(head, 4); for (const p of this.props) if (!p.body.isSleeping()) this.solidify(p.pos, 2.5); }
@@ -277,11 +282,10 @@ class Physics {
     this.time += dt; const two = this.holds[0] && this.holds[0].prop === this.holds[1]?.prop;
     const calm = p => { p.vel.copy(p.body.linvel()); p.w.copy(p.body.angvel()); if (p.remote) return; if (p.vel.lengthSq() > 196) p.body.setLinvel(p.vel.setLength(14), true); if (p.w.lengthSq() > 900) p.body.setAngvel(p.w.setLength(30), true); };
     this.props.forEach(calm);
-    const aims = this.resist(targets, dt), pump = this.pumping(targets, dt); this.holds.forEach((H, i) => { if (H && H !== pump?.fore) this.drive(H, aims[i], H === pump?.main ? pump.quat : targets[i].quat, dt, two && !pump ? .35 : 1); });
-    this.bend(targets, dt);
+    const aims = this.resist(targets, dt), pump = this.pumping(targets, dt); this.holds.forEach((H, i) => { if (!H || H === pump?.fore) return; if (H.prop.K.grip) { if (this.lead(H.prop) === H) this.wield(H, targets[i].pos, H === pump?.main ? pump.quat : targets[i].quat, dt); } else this.drive(H, aims[i], H === pump?.main ? pump.quat : targets[i].quat, dt, two && !pump ? .35 : 1); });
     this.props.forEach(p => { calm(p); p.speed = p.vel.length(); (p.was ??= new V3()).copy(p.vel); }); // nothing ever moves faster than a hard throw, however it got squeezed
     if (head) { this.build(head); const y = Math.max(ground.at(head.x, head.z) + .24, head.y - .34), t = this.torso.translation(), to = { x: head.x, y, z: head.z }; if (Math.hypot(t.x - to.x, t.y - y, t.z - to.z) > .12) this.torso.setTranslation(to, true); this.torso.setNextKinematicTranslation(to); }
-    for (const p of this.props) if (p.doll?.parts[0] === p) { p.doll.quiet -= dt; if (!p.remote) this.stiffen(p.doll, dt); if (p.doll.jaw.state === 'broken') this.loll(p.doll.jaw, dt); }
+    for (const p of this.props) if (p.doll?.parts[0] === p) { p.doll.quiet -= dt; if (!p.remote) this.stiffen(p.doll, dt); }
     this.onDrive?.(dt);
     this.world.timestep = dt; this.world.step();
 
@@ -289,25 +293,25 @@ class Physics {
     const claims = new Set(), tp = this.torso.translation(), inBelly = p => Math.hypot(p.pos.x - tp.x, p.pos.z - tp.z) < .42 && p.pos.y > tp.y - .5 && p.pos.y < tp.y + .5 && p.colliders.some(col => { const r = col.projectPoint(tp, true); return r.isInside || Math.hypot(r.point.x - tp.x, r.point.z - tp.z) < .11 && Math.abs(r.point.y - tp.y) < .24; });
     for (const p of this.props) {
       this.refresh(p); p.touch.length = 0; p.quiet -= dt;
-      if (p.free > 0 && (p.free -= dt) <= 0 && !this.isHeld(p)) if (inBelly(p)) p.free = .05; else p.colliders.forEach(col => col.setCollisionGroups(GROUP.prop));
+      if (p.free > 0 && (p.free -= dt) <= 0 && !this.isHeld(p)) if (inBelly(p)) p.free = .05; else this.regroup(p, false);
       if (p.remote) { if (head && !p.theirs && inBelly(p)) { claims.add(p); if (p.vel.lengthSq() > 9) this.onStruck?.(p, p.vel.clone()); } continue; } // walked into it
-      if (p.body.isSleeping() || p.body.isFixed()) continue; const shoves = p.kind !== 'gun' && (p.speed > .25 || this.isHeld(p)); let worst = 0, by = null, spot = null, way = null;
+      if (p.cut || p.body.isSleeping() || !p.body.isDynamic()) continue; const shoves = p.kind !== 'gun' && (p.speed > .25 || this.isHeld(p)); let worst = 0, by = null, spot = null;
       for (const col of p.colliders) this.world.contactPairsWith(col, o => {
         let J = 0, near = false; const other = this.byCollider.get(o.handle), n = new V3(); let hits = false;
         this.world.contactPair(col, o, (m, flipped) => { for (let k = 0; k < m.numContacts(); k++) { J += m.contactImpulse(k); if (m.contactDist(k) < .006) near = true; hits = true; } if (m.numContacts()) n.copy(m.normal()).multiplyScalar(flipped ? 1 : -1); });
         if (hits && shoves && other?.remote && !other.theirs && other.vel.lengthSq() < p.vel.lengthSq() + .01) claims.add(other); // what my things knock into is mine too
-        if (J > worst) { worst = J; by = o; way = n; if (p.doll) this.world.contactPair(col, o, m => { if (m.numSolverContacts()) spot = m.solverContactPoint(0); }); }
+        if (J > worst) { worst = J; by = o; if (p.doll) this.world.contactPair(col, o, m => { if (m.numSolverContacts()) spot = m.solverContactPoint(0); }); }
         if (near && (this.fixed.has(o.handle) || other && n.y > .5 && !this.isHeld(other) && other.vel.lengthSq() < .5)) p.touch.push(n);
       });
       const dv = Math.max(worst / p.K.mass, a.copy(p.vel).sub(p.was).length()); // round things land softly on any one contact, so look at the jolt as well
       if (dv > (p.doll ? 1 : .5) && p.quiet <= 0 && !(p.doll?.quiet > 0)) { p.quiet = .09; if (p.doll) p.doll.quiet = .12; this.onImpact?.(p, Math.min(1, dv / 5), by && this.fixed.has(by.handle)); }
-      if (p.doll && spot && !(other(this, by)?.doll === p.doll)) this.sting(p, spot, Math.min(worst / p.K.mass, a.copy(p.vel).sub(p.was).length() * 1.2), way);
+      if (p.doll && spot && !(other(this, by)?.doll === p.doll)) this.sting(p, spot, Math.min(worst / p.K.mass, a.copy(p.vel).sub(p.was).length() * 1.2));
     }
-    for (const p of claims) this.onClaim?.(p, true); for (const [p, at, power, way] of this.stings?.splice(0) ?? []) this.hurt(p, at, power, way);
+    for (const p of claims) this.onClaim?.(p, true); for (const [p, at, power] of this.stings?.splice(0) ?? []) this.hurt(p, at, power);
 
     this.holds.forEach((H, i) => {
       if (!H) return; this.anchor(H); H.age += dt; H.contacts = H.prop.touch;
-      const far = H.anchor.distanceTo(targets[i].pos); H.strain = far > BREAK_GRIP && H.age > .5 && !H.patient ? H.strain + dt : 0; if (H.strain > .12) this.release(i);
+      const far = H.anchor.distanceTo(targets[i].pos); H.strain = far > BREAK_GRIP && !H.prop.K.grip && H.age > .5 && !H.patient ? H.strain + dt : 0; if (H.strain > .12) this.release(i);
     });
   }
   // snap turns swing whatever is in your hands along with you

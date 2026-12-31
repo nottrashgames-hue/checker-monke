@@ -6,13 +6,14 @@ const HAND_R = .05, HEAD_R = .15, BODY_R = .14, ARM = 1.0, UNSTICK = 1.0;
 const VEL_LIMIT = .4, MAX_JUMP = 6.5, JUMP_MULT = 1.1, SLIDE = .03, HISTORY = .1, G = 9.8;
 export const BODY_H = .625;
 
-const n0 = new V3(), pa = new V3(), pb = new V3(), lp = new V3();
+const n0 = new V3(), pa = new V3(), pb = new V3(), lp = new V3(), gp = new V3(), gn = new V3(), nn0 = new V3();
 export class Locomotion {
   constructor() {
     this.pos = new V3(0, 0, 0);         // rig origin
     this.vel = new V3(); this.map = null; this.boxes = []; this.shapes = []; this.held = [null, null]; this.loaded = [false, false]; this.hitProp = null; this.soft = false; this.hist = []; this.avg = new V3(); this.prev = new V3(); this.lastHead = new V3();
     this.hands = [0, 1].map(() => ({ last: new V3(), touching: false, hit: null, n: new V3(0, 1, 0) }));
     this.grounded = false; this.ready = false; this.onTap = null; this.onLand = null; this.onPress = null; this.onHit = null;
+    this.probes = null; this.numb = [false, false]; this.meek = [false, false]; this.power = 1; // a held gun's points, arms that cannot do anything, hands that never push you (desktop), and how strong you still are
     this.bodies = []; this.loose = 0; // other players' heads and bellies [{ c, r, vel }], and for how long a blow keeps your hands from holding on
   }
   // signed distance + normal of the whole world: the land and what grows on it (src/forest.js, or a plain floor without one), fixed boxes, and loose props near the player.
@@ -31,7 +32,7 @@ export class Locomotion {
         n.set(nx * c + nz * s, ny, -nx * s + nz * c).normalize();
       }
     }
-    for (const s of this.shapes) {
+    if (!this.probes) for (const s of this.shapes) {
       if (s.prop.dead || this.soft && p.y < s.top + .02) continue;
       const l = lp.copy(p).sub(s.c).applyQuaternion(s.qi), rad = s.t === 'cyl' ? Math.hypot(l.x, l.z) : 0;
       if (s.t === 'cap') { const y = Math.max(-s.h.y, Math.min(s.h.y, l.y)), e = Math.hypot(l.x, l.y - y, l.z) - s.h.x; if (e >= d) continue; d = e; this.what = 'body'; this.hitProp = s.prop; n.set(l.x, l.y - y, l.z); if (n.lengthSq() < 1e-9) n.set(0, 1, 0); n.applyQuaternion(s.q).normalize(); continue; }
@@ -44,18 +45,20 @@ export class Locomotion {
     }
     return d;
   }
-  // sweep a sphere; returns the resting centre, or null when the way is clear
+  // how far a hand is from touching anything: the palm, or every point of the gun in it. A gun only meets the world, not loose things
+  gap(p, r, n) { const L = this.probes; if (!L) return this.sdf(p, n) - r; let best = 9, what = 'ground'; for (const q of L) { const d = this.sdf(gp.copy(p).add(q.o), gn) - q.r; if (d < best) { best = d; what = this.what; n.copy(gn); } } this.what = what; return best; }
+  // sweep a sphere (or a gun); returns the resting centre, or null when the way is clear
   sweep(start, r, move, out, nrm) {
     const L = move.length(); out.copy(start); let t = 0;
     for (let i = 0; i < 48; i++) {
-      const d = this.sdf(out, nrm) - r;
+      const d = this.gap(out, r, nrm);
       if (d < 5e-4) {
         if (d < -1e-4) out.addScaledVector(nrm, -d);
         if (move.dot(nrm) < 0) return true;
         if (L < 1e-9) return false;
         t += .004;                          // already touching but leaving: step off
       } else t += d;
-      if (t >= L) { out.copy(start).add(move); const e = this.sdf(out, nrm) - r; if (e < 0) { out.addScaledVector(nrm, -e); return true; } return false; }
+      if (t >= L) { out.copy(start).add(move); let e = this.gap(out, r, nrm); if (e >= 0) return false; for (let k = 0; k < 4 && e < 0; k++) { out.addScaledVector(nrm, -e); if (this.probes) e = this.gap(out, r, nn0); else break; if (e < 0) nrm.copy(nn0); } return true; }
       out.copy(start).addScaledVector(move, t / L);
     }
     return false;
@@ -94,8 +97,8 @@ export class Locomotion {
     const cur = i => { const h = toWorld(headL); return this.reach(h, toWorld(handsL[i])); };
     const fin = new V3(), move = new V3(), g = -2 * G * dt * dt, col = [false, false], hard = [1, 1], push = [new V3(), new V3()], slam = Math.hypot(vel.x, vel.y, vel.z);
     for (let i = 0; i < 2; i++) {
-      const c = cur(i), h = hands[i], H = this.held[i];
-      if (H) { // something is in this hand: when it is jammed against the world, it props the player up like a crutch
+      const c = cur(i), h = hands[i], H = this.held[i], gun = H?.probes; if (this.numb[i]) { this.loaded[i] = h.touching = false; h.last.copy(c); continue; }
+      if (H && !gun) { // something is in this hand: when it is jammed against the world, it props the player up like a crutch
         const e = move.copy(c).sub(H.anchor); let n = null, dn = 0; for (const m of H.contacts) { const q = e.dot(m); if (!n || q < dn) { n = m; dn = q; } }
         // contact can flicker for a frame or two while something is planted; that must not drop the player
         if (n) { H.jam.copy(n); H.slack = 0; } else if (this.loaded[i] && (H.slack += dt) < .06) { n = H.jam; dn = e.dot(n); }
@@ -105,7 +108,7 @@ export class Locomotion {
         continue;
       }
       this.loaded[i] = false; move.copy(c).sub(h.last); move.y += g;
-      if (loose) h.touching = false; const hit = this.sweepSlide(h.last, HAND_R, move, fin, loose ? 1 : .001);
+      if (gun) this.probes = gun; if (loose) h.touching = false; const hit = this.sweepSlide(h.last, HAND_R, move, fin, loose ? 1 : .001); this.probes = null; if (gun) { if (!hit) H.clear = true; if (!H.clear || this.meek[i]) continue; } // one picked up off the ground does not throw you into the air
       if (hit) {
         push[i].copy(h.touching ? h.last : fin).sub(c); col[i] = true; h.n.copy(hit.n);
         if (hit.prop) { // loose things only push back as hard as their weight allows, unless something is holding them up
@@ -128,18 +131,18 @@ export class Locomotion {
     // torso on the floor again after the push, so pressing down lifts you and pulling up never sinks you
     const low = BODY_H + (this.map?.height(head.x, head.z) ?? 0); if (head.y < low) { pos.y += low - head.y; this.lastHead.y = low; }
     for (let i = 0; i < 2; i++) {
-      const c = cur(i), h = hands[i]; if (this.held[i]) { h.last.copy(this.held[i].anchor); continue; } move.copy(c).sub(h.last);
-      const hit = this.sweepSlide(h.last, HAND_R, move, fin, loose ? 1 : both ? SLIDE : .001);
-      if (hit) { h.last.copy(fin); col[i] = true; h.n.copy(hit.n); } else h.last.copy(c);
+      const c = cur(i), h = hands[i]; const H = this.held[i], gun = H?.probes; if (this.numb[i]) { h.last.copy(c); continue; } if (H && !gun) { h.last.copy(H.anchor); continue; } move.copy(c).sub(h.last);
+      if (gun) this.probes = gun; const hit = this.sweepSlide(h.last, HAND_R, move, fin, loose || this.meek[i] && gun ? 1 : both ? SLIDE : .001); this.probes = null;
+      if (hit) { h.last.copy(fin); col[i] = !gun || !!H.clear && !this.meek[i]; h.n.copy(hit.n); } else h.last.copy(c);
     }
     /* averaged velocity -> launch. Time based, so 72 / 90 / 120 Hz headsets all jump the same */
     this.hist.push({ v: pos.clone().sub(this.prev).divideScalar(dt), dt }); this.prev.copy(pos);
     let T = this.hist.reduce((s, h) => s + h.dt, 0); while (this.hist.length > 1 && T - this.hist[0].dt > HISTORY) T -= this.hist.shift().dt;
     this.avg.set(0, 0, 0); for (const h of this.hist) this.avg.addScaledVector(h.v, h.dt / Math.max(T, HISTORY));
-    if (!loose) if (col[0] && hard[0] === 1 || col[1] && hard[1] === 1) { const s = this.avg.length(); if (s > VEL_LIMIT) vel.copy(this.avg).multiplyScalar(Math.min(JUMP_MULT, MAX_JUMP / s)); }
+    if (!loose) if (col[0] && hard[0] === 1 || col[1] && hard[1] === 1) { const s = this.avg.length(); if (s > VEL_LIMIT) vel.copy(this.avg).multiplyScalar(Math.min(JUMP_MULT * (.55 + .45 * this.power), MAX_JUMP * this.power / s)); }
     for (let i = 0; i < 2; i++) {
       const c = cur(i), h = hands[i];
-      if (!this.held[i] && col[i] && c.distanceTo(h.last) > UNSTICK && this.sdf(c, nn) > HAND_R) { h.last.copy(c); col[i] = false; }
+      if ((!this.held[i] || this.held[i].probes) && col[i] && c.distanceTo(h.last) > UNSTICK && this.sdf(c, nn) > HAND_R) { h.last.copy(c); col[i] = false; }
       h.touching = col[i];
     }
   }

@@ -6,6 +6,8 @@ import { createMenu, ITEMS as MENU, step } from './spawnmenu.js';
 import { createRagdolls } from './ragdoll.js';
 import { createGore } from './gore.js';
 import { createInjuries } from './injury.js';
+import { goodHits } from './sync.js';
+import { ropeModel } from './rope.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, UP = new V3(0, 1, 0);
 
 /* ---------- modelling helpers: everything is merged into one coloured mesh per kind ---------- */
@@ -44,7 +46,7 @@ const BRASS = () => turned([[.0050, -.0112], [.0057, -.0112], [.0060, .0074], [.
 // the gun is sculpted by tools/sculpt.mjs
 export async function loadSculpts(names) { return Object.fromEntries(await Promise.all(names.map(async n => [n, await loadSculpt(n)]))); }
 async function loadSculpt(name) {
-  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=21`).then(r => r.json()), fetch(`assets/${name}.bin?v=21`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
+  const [meta, buf] = await Promise.all([fetch(`assets/${name}.json?v=22`).then(r => r.json()), fetch(`assets/${name}.bin?v=22`).then(r => r.arrayBuffer())]), T = { Float32Array, Int8Array, Uint8Array, Uint16Array }, g = new THREE.BufferGeometry();
   const at = (k, n, norm) => { const l = meta.layout[k]; return new THREE.BufferAttribute(new T[l.t](buf, l.o, l.n), n, norm); };
   for (const [k, n, norm] of [['position', 3], ['normal', 3, true], ['color', 3, true], ['ao', 1, true], ['fx', 2, true]]) g.setAttribute(k, at(k, n, norm)); g.setIndex(at('index', 1)); return g;
 }
@@ -63,7 +65,7 @@ function gunMaterial(m = new THREE.MeshPhongMaterial({ vertexColors: true, shini
 }
 /* ---- the real guns: modelled, textured and baked in Blender by tools/guns.py ---- */
 export async function loadGuns(renderer) {
-  const V = '?v=21', tex = new THREE.TextureLoader(), env = daylight(renderer), T = { Float32Array, Int8Array, Uint16Array, Uint32Array };
+  const V = '?v=22', tex = new THREE.TextureLoader(), env = daylight(renderer), T = { Float32Array, Int8Array, Uint16Array, Uint32Array };
   return Object.fromEntries(await Promise.all(['shotgun', 'pistol'].map(async name => {
     const [L, buf, color, normal, orm] = await Promise.all([fetch(`assets/${name}.json${V}`).then(r => r.json()), fetch(`assets/${name}.bin${V}`).then(r => r.arrayBuffer()), ...['color', 'normal', 'orm'].map(k => tex.loadAsync(`assets/${name}_${k}.webp${V}`))]); color.colorSpace = THREE.SRGBColorSpace; for (const t of [color, normal, orm]) t.anisotropy = 8;
     const geo = {}; for (const k in L) { const [piece, what] = k.split('.'), l = L[k], a = new T[l.t](buf, l.o, l.n), g = geo[piece] ??= new THREE.BufferGeometry(); if (what === 'index') g.setIndex(new THREE.BufferAttribute(a, 1)); else if (what === 'normal') g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(a, 4), 3, 0, true)); else g.setAttribute(what, new THREE.BufferAttribute(a, { position: 3, tangent: 4, uv: 2 }[what], what !== 'position')); }
@@ -141,12 +143,13 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
   const st = new THREE.CanvasTexture(sc); st.colorSpace = THREE.SRGBColorSpace; st.anisotropy = 4; const plate = new THREE.Mesh(new THREE.PlaneGeometry(.27, .152), new THREE.MeshBasicMaterial({ map: st })); plate.position.copy(new V3(0, .300, .112).applyQuaternion(sq).add(sp)); plate.quaternion.copy(sq).multiply(new Q().setFromEuler(E(-.35, 0, 0))); scene.add(plate);
   const home = { pos: new V3(-.005, .505, 0).applyQuaternion(sq).add(sp), q: sq.clone().multiply(new Q().setFromAxisAngle(UP, Math.PI / 2)) };
 
-  const injury = createInjuries({ avatar, flesh, U }), dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR, flesh, injury }); geos.doll = dolls.ghost;
-  const gore = createGore(scene, { refl, stencil, batch, flesh, sculpts, U, injury }); injury.start(dolls, gore.spill, (...x) => gore.onWet?.(...x));
+  const injury = createInjuries({ avatar, U }), dolls = createRagdolls(scene, avatar, { U, stencil, refl, palette, appear: APPEAR, injury }); geos.doll = dolls.ghost; const coil = ropeModel(); geos.rope = coil.geo; const coilUp = () => { const G = new THREE.Group(), m = new THREE.Mesh(coil.geo, coil.mat); m.rotation.x = 1.1; m.position.y = -.02; G.add(m); return G; };
+  const gore = createGore(scene, { refl, stencil, batch, flesh, sculpts, U, injury }); injury.start(dolls, gore.spill, (...x) => gore.onWet?.(...x)); injury.self.eyes.push(avatar.real, avatar.refl);
+  dolls.onArm = (p, s) => { for (const L of p.limb.log ?? []) for (const h of goodHits(L) ? injury.cluster(goodHits(L)) : []) injury.mark(s, 3 + p.limb.side * 3, h.rest, h.dir, h.n); gore.limb(p); };
   function miniGun([a], [b, at], mat, back, up = 0) { const G = new THREE.Group(), t = new THREE.Group(), m = new THREE.Mesh(a, mat), k = new THREE.Mesh(b, mat); if (at) k.position.copy(at); t.add(m, k); t.position.set(0, up, back); G.add(t); return G; }
   const flashTex = dot(x => { x.translate(64, 64); for (let i = 0; i < 9; i++) { x.rotate(.7); const g = x.createLinearGradient(0, 0, 62, 0); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.beginPath(); x.moveTo(0, -9); x.lineTo(i % 2 ? 40 : 62, 0); x.lineTo(0, 9); x.fill(); } }), hot = { flash: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: flashTex, color: 0xffc46a })), 16, true), blaze: batch(new THREE.PlaneGeometry(2, 2), add(new THREE.MeshBasicMaterial({ map: FX.glow.I.material.map, color: 0xff9a3c })), 8, true), streak: batch(new THREE.OctahedronGeometry(1, 0), add(new THREE.MeshBasicMaterial({ color: 0xffd9a0 })), 120, true) }; for (const k in hot) { FX[k] = hot[k]; FX[k].I.renderOrder = 5; FX[k].n = 0; }
   const shells = [];
-  const menuUi = createMenu(geos, mat, { doll: dolls.mini(2), shotgun: miniGun([guns.shotgun.geo.body], [guns.shotgun.geo.pump, PUMP.at], shotMat, .11), pistol: miniGun([guns.pistol.geo.body], [guns.pistol.geo.slide], pistolMat, .04, .018) }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
+  const menuUi = createMenu(geos, mat, { rope: coilUp(), doll: dolls.mini(2), shotgun: miniGun([guns.shotgun.geo.body], [guns.shotgun.geo.pump, PUMP.at], shotMat, .11), pistol: miniGun([guns.pistol.geo.body], [guns.pistol.geo.slide], pistolMat, .04, .018) }), menu = menuUi.group; scene.add(menu); const menuAt = new V3();
   /* aim preview */
   const holo = { uT: { value: 0 } }, shine = (vs, fs, side) => new THREE.ShaderMaterial({ uniforms: holo, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side, vertexShader: `varying vec3 vL,vN,vV; void main(){vL=position;vec4 e=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vV=-e.xyz;${vs}gl_Position=projectionMatrix*e;}`, fragmentShader: `uniform float uT; varying vec3 vL,vN,vV; void main(){${fs}\n#include <colorspace_fragment>\n}` });
   const ghost = new THREE.Mesh(geos.shotgun, shine('', 'float f=pow(1.-abs(dot(normalize(vN),normalize(vV))),2.), l=smoothstep(.55,.9,fract(vL.y*22.-uT*.7)); gl_FragColor=vec4(.08,.62,.85,.10+f*.55+l*.16);', THREE.FrontSide)); ghost.visible = false; ghost.renderOrder = 14; scene.add(ghost);
@@ -167,7 +170,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
       return { kind, from, pos, end: from.clone().addScaledVector(dir, dist), q: new Q().setFromAxisAngle(UP, Math.atan2(pos.x - head.x, pos.z - head.z)) };
     },
     fire(head) { const t = api.target(head); charge = 1;
-      gun.body.applyImpulseAtPoint(t2.set(0, .5, 1).applyQuaternion(gun.q).multiplyScalar(.16), t.from, true); // a little kick
+      physics.recoil(gun, .25); // a little kick
       if (t.kind === 'clear') { let n = 0; for (const p of physics.things) if (!physics.isHeld(p) && api.mayClear(p) && n++ < 8) live.push({ k: 'glow', pos: p.pos.clone(), life: .35, s: .45, s1: .05 }); gore.clean(); physics.clear(api.mayClear); return 'clear'; }
       const p = physics.spawn(t.kind, t.pos, t.q); p.fresh = true; effect(t.from, t.pos, KINDS[t.kind].bottom); return t.kind; },
     // something another player made
@@ -188,7 +191,7 @@ export function createItems(scene, { physics, stencil, reflMatrix, stand, sculpt
       if (s < 0) { lost = !gun.body.isFixed() && gun.pos.distanceTo(head) > 7 ? lost + dt : 0; if (lost > 1.5 || gun.pos.y < ground.at(gun.pos.x, gun.pos.z) - 1) { physics.remove(gun); gun = physics.spawn('gun', home.pos, home.q, { fixed: true }); lost = 0; } } // a gun left behind goes back to its stand
       const place = (k, pos, q, size, fade) => { const b = B[k], i = n[k]++; if (i >= b.I.instanceMatrix.count) return; b.I.setMatrixAt(i, m4.compose(pos, q, one.setScalar(size))); if (b.fade) b.fade.setX(i, fade); };
       const shade = (p, r, y, fade = 1) => { if (sh >= 72) return; const G = ground.at(p.x, p.z), h = Math.max(0, p.y - y - G), f = fade / (1 + h * 2.2) ** 2; if (f < .05) return; shadows.I.setMatrixAt(sh, m4.compose(t1.set(p.x, G + .012 + sh * .00002, p.z), ground.tilt(p.x, p.z, t0), one.setScalar(r * (1 + h * .8)))); shadows.fade.setX(sh++, f); };
-      for (const p of physics.props) { if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.doll.parts[0].born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); if (p.arm) place(p.K.arm.auto ? 'slide' : 'pump', (p.K.arm.auto ? t2.set(0, 0, Math.min(1, p.arm.slide) * SLIDE) : t2.copy(PUMP.at).setZ(PUMP.at.z + p.arm.slide * PUMP.travel)).applyQuaternion(p.q).add(p.pos), p.q, 1 + bump * .05, a); shade(p.pos, { gun: .24, shotgun: .5, pistol: .22 }[p.kind], p.K.bottom, a); }
+      for (const p of physics.props) { if (p.cut) continue; if (p.kind === 'rope') { shade(p.pos, .34, .02, .7); continue; } if (p.limb) { shade(p.pos, .26, .05); continue; } if (p.doll) { shade(p.pos, p.K.shade, p.K.bottom, Math.min(1, (physics.time - p.doll.parts[0].born) / APPEAR)); continue; } const a = p.fresh ? Math.min(1, (physics.time - p.born) / APPEAR) : 1, bump = p.fresh ? Math.max(0, 1 - Math.abs(physics.time - p.born - APPEAR) / .10) : 0; place(p.kind, p.pos, p.q, 1 + bump * .05, a); if (p.arm) place(p.K.arm.auto ? 'slide' : 'pump', (p.K.arm.auto ? t2.set(0, 0, Math.min(1, p.arm.slide) * SLIDE) : t2.copy(PUMP.at).setZ(PUMP.at.z + p.arm.slide * PUMP.travel)).applyQuaternion(p.q).add(p.pos), p.q, 1 + bump * .05, a); shade(p.pos, { gun: .24, shotgun: .5, pistol: .22 }[p.kind], p.K.bottom, a); }
       for (const x of api.guests) { shade(x.head, .56, .47); if (x.gun) { place('gun', x.gun.pos, x.gun.q, 1); shade(x.gun.pos, .24, .10); } } // the other players' own shadows and spawn guns
       for (let i = shells.length - 1; i >= 0; i--) { const s = shells[i]; if ((s.age += dt) > 12) { shells.splice(i, 1); continue; } if (s.hits < 4) { s.vel.y -= 9.8 * dt; s.pos.addScaledVector(s.vel, dt); fq.setFromAxisAngle(t2.copy(s.spin).normalize(), s.spin.length() * dt); s.q.premultiply(fq); const low = ground.at(s.pos.x, s.pos.z) + .010; if (s.pos.y < low) { s.pos.y = low; s.hits++; api.onShell?.(s.pos, -s.vel.y); s.vel.y *= -.35; s.vel.x *= .6; s.vel.z *= .6; s.spin.multiplyScalar(.5); if (s.hits > 3) { const d = t2.set(0, 0, 1).applyQuaternion(s.q).setY(0); s.q.setFromUnitVectors(new V3(0, 0, 1), d.lengthSq() > .001 ? d.normalize() : d.set(1, 0, 0)); } } } const size = Math.min(1, 12 - s.age); for (const k of s.kind === 'pistol' ? ['brass'] : ['hull', 'head']) place(k, s.pos, s.q, size); }
       runFx(dt, head); dolls.update(physics); gore.update(dt, physics);
