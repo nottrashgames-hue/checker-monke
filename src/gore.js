@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DOLL, HINGE, jawAt } from './doll.js';
 import { createTongues } from './tongue.js';
 import { boneMaterial, wetGLSL } from './flesh.js';
+import { ground } from './ground.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, UP = new V3(0, 1, 0), R = Math.random, R1 = () => R() * 2 - 1;
 const NODES = 5, MAX = 160; // spline points per strand; strands
 const MAXB = 620, POOLS = 240;
@@ -40,7 +41,7 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
     }` });
   const mesh = new THREE.Mesh(g, strandMat()), twin = new THREE.Mesh(g, Object.assign(strandMat(), stencil)); mesh.frustumCulled = twin.frustumCulled = false; twin.renderOrder = 12; scene.add(mesh); refl.add(twin);
 
-  let turn = 0; const strands = [], blood = [], stains = [], wounds = []; const m4 = new THREE.Matrix4(), t1 = new V3(), t2 = new V3(), q1 = new Q(), one = new V3();
+  let turn = 0; const strands = [], blood = [], stains = [], wounds = []; const m4 = new THREE.Matrix4(), t1 = new V3(), t2 = new V3(), q1 = new Q(), q2 = new Q(), one = new V3();
   const COL = { meat: () => [.24 + R() * .16, .012, .014], sinew: () => [.50 + R() * .16, .24 + R() * .12, .17], fat: () => [.56, .29, .08], cord: () => [.66, .50, .34], vein: () => [.13, .02, .06], artery: () => [.42, .07, .07], pipe: () => [.52, .27, .23] };
   // a wound rides on its part: the hole a snapped bone stands in, a broken mouth. Its own +Y points out of the body
   const nick = (doll, j, p, side, pos, dir, R0, more) => { const w = { doll, j, p, side, R: R0, size: R0 / .046, q: new Q().setFromUnitVectors(UP, dir), pos, bone: null, bleed: 1, pool: null, age: 0, ...more }; if (w.bone) { w.bq ??= w.q; w.bpos ??= pos; } wounds.push(w); return w; };
@@ -57,8 +58,8 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
   function runStrand(s, dt) {
     const p = s.pts; out(s.a, ...s.la, t1);
     if (t1.distanceToSquared(p[0]) < 1e-8 && s.energy < 1e-8) { if ((s.still += dt) > .4) return; } else s.still = 0;
-    const seg = s.len / 4, damp = Math.exp(-2.2 * dt); for (let i = 1; i < NODES; i++) { t2.copy(p[i]).sub(s.old[i]).clampLength(0, .10).multiplyScalar(p[i].y < s.r + .002 ? .5 : damp); s.old[i].copy(p[i]); p[i].add(t2); p[i].y -= 9.8 * dt * dt; }
-    for (let it = 0; it < 5; it++) { p[0].copy(t1); for (let i = 1; i < NODES; i++) { t2.copy(p[i]).sub(p[i - 1]); const d = t2.length() || 1e-6, k = (d - seg) / d; if (i === 1) p[i].addScaledVector(t2, -k); else { p[i - 1].addScaledVector(t2, k * .4); p[i].addScaledVector(t2, -k * .6); } if (p[i].y < s.r) p[i].y = s.r; } }
+    const low = ground.at(t1.x, t1.z), seg = s.len / 4, damp = Math.exp(-2.2 * dt); for (let i = 1; i < NODES; i++) { t2.copy(p[i]).sub(s.old[i]).clampLength(0, .10).multiplyScalar(p[i].y < low + s.r + .002 ? .5 : damp); s.old[i].copy(p[i]); p[i].add(t2); p[i].y -= 9.8 * dt * dt; }
+    for (let it = 0; it < 5; it++) { p[0].copy(t1); for (let i = 1; i < NODES; i++) { t2.copy(p[i]).sub(p[i - 1]); const d = t2.length() || 1e-6, k = (d - seg) / d; if (i === 1) p[i].addScaledVector(t2, -k); else { p[i - 1].addScaledVector(t2, k * .4); p[i].addScaledVector(t2, -k * .6); } if (p[i].y < low + s.r) p[i].y = low + s.r; } }
     s.energy = 0; for (let i = 1; i < NODES; i++) s.energy = Math.max(s.energy, p[i].distanceToSquared(s.old[i]));
   }
   const radius = (s, i) => s.r * [1.15, 1, .95, .9, .55][i]; // tapering to its loose end
@@ -67,7 +68,23 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
   const dangle = (w, c, r, len, flat = 1, at) => { const a = R() * 6.28, d = .012 + R() * .018, la = at ?? [Math.cos(a) * d, .004, Math.sin(a) * d], p = out(w, ...la, new V3()), tip = out(w, la[0] * 1.2, la[1] + len / w.size, la[2] * 1.2, new V3()), pts = Array.from({ length: NODES }, (_, i) => p.clone().lerp(tip, i / 4)); strands.push({ doll: w.doll, j: w.j, a: w, la, b: null, kind: 'tube', c, flat, r, pts, old: pts.map(x => x.clone()), len, still: 0, energy: 1 }); };
   return {
     onWet: null, // (what, position, strength): spurts and splats, for the sound
-    gibs, strands, blood, stains, wounds, clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
+    gibs, strands, blood, stains, wounds, 
+    // Shot. hits: [{ no, rest, dir }], where in the rest pose and which way it was flying (world). Ragdolls and players alike
+    shot(doll, hits, quiet = false) {
+      const by = new Map(); for (const h of hits) if (doll.parts[h.no]) by.set(h.no, [...by.get(h.no) ?? [], h]);
+      for (const [no, L] of by) {
+        const p = doll.parts[no], n = L.length, big = n > 3, mid = L.reduce((s, h) => s.add(h.rest), new V3()).divideScalar(n), dir = L.reduce((s, h) => s.add(h.dir), new V3()).normalize(); let c = big ? injury.pellet(p, mid, true, quiet) : null; for (const h of L.slice(0, big ? 3 : 4)) { const k = injury.pellet(p, h.rest, false, quiet); c ??= k; } if (!c) continue;
+        const r0 = DOLL.parts[no].r0.clone().invert(), pos = c.p.clone().sub(DOLL.parts[no].c).applyQuaternion(r0), up = c.n.clone().applyQuaternion(r0).normalize(); if (wounds.length > 40) wounds.shift(); const w = nick(doll, null, p, 0, pos, up, big ? .034 : .018, { jet: big ? 1.3 : .5, bleed: quiet ? .3 : big ? 1 : .6, age: quiet ? 12 : 0 });
+        for (let i = 0; i < (big ? 9 : 2); i++) { const a = i * .9 + R(), d = big ? .012 + R() * .014 : .006; dangle(w, i % 3 ? COL.meat() : R() < .5 ? COL.sinew() : COL.fat(), .0018 + R() * .0026, .014 + R() * (big ? .040 : .015), 1, [Math.cos(a) * d, .002, Math.sin(a) * d]); }
+        if (quiet) { const b = big && injury.through(p, mid, dir); if (b) injury.pellet(p, b, true, true); continue; } burst(w, 14 + n * 12, 1.6 + n * .16); fling(w, Math.min(9, Math.ceil(n * .9)));
+        const back = big && injury.through(p, mid, dir); if (back) injury.pellet(p, back, true, false);
+        const far = out(w, 0, 0, 0, new V3()).addScaledVector(dir, no > 1 ? .09 : .22); for (let i = 0; i < 8 + n * 14; i++) spill(t1.copy(far).add(t2.set(R1(), R1(), R1()).multiplyScalar(.03)), t2.copy(dir).multiplyScalar(1.5 + R() * 5).add(one.set(R1(), R1() + .5, R1()).multiplyScalar(1.1)), .0016 + R() * R() * .0065, doll); // and out of the other side
+        this.onWet?.('spurt', p.pos, 1);
+      }
+    },
+    // a mouthful of blood from a punch
+    spit(p, at, dir, power) { for (let i = 0; i < 6 + power * 26; i++) spill(t1.copy(at), t2.copy(dir).multiplyScalar(.6 + R() * 2.2 * power).add(one.set(R1(), R1() + .7, R1()).multiplyScalar(.7)), .0014 + R() * R() * .004, p.doll); },
+    clean() { blood.length = stains.length = gibs.length = 0; for (const w of wounds) w.pool = null; injury.clean(); }, spill,
     event(what, doll, j) {
       if (what === 'break') { // the jagged end of the upper half stands out through the skin
         const o = j.out, tilt = o.clone().multiplyScalar(.86).add(t2.set(0, .52, 0)).normalize(), w = nick(doll, j, j.a, 0, o.clone().multiplyScalar(.043).add(t2.set(0, .010, 0)), o, .028, { bone: ['shaft', 1.38], bq: new Q().setFromUnitVectors(UP, tilt), bpos: o.clone().multiplyScalar(.030) }); injury.hole(j); burst(w, 60, 2.2); fling(w, 4);
@@ -82,15 +99,15 @@ export function createGore(scene, { refl, stencil, batch, flesh, sculpts, U, inj
         // the heart's last beats: jets that weaken and slow down
         const beat = Math.pow(Math.max(0, Math.sin(w.age * (8 - Math.min(4, w.age * .4)))), 2.5) * Math.max(0, 1 - w.age / 11) * .7 * (w.jet ?? 1); w.aim ??= [R1() * .35, R1() * .35]; if (beat < .1) w.up = false; else if (beat > .25 && !w.up) { w.up = true; this.onWet?.('spurt', w.p.pos, Math.max(.35, 1 - w.age / 13)); } if (beat > .05) for (let i = 0; i < 3; i++) { out(w, .017, .010, .012, t1); t2.set(w.aim[0] + R1() * .07, 1, w.aim[1] + R1() * .07).applyQuaternion(w.q).applyQuaternion(w.p.q).multiplyScalar((.5 + 2.1 * beat) * (.92 + R() * .16)); t1.addScaledVector(t2, -dt * i / 3); spill(t1, t2.addScaledVector(w.p.vel, .7), .0018 + R() * .0026 * beat, w.doll); }
         if (wet > 0 && R() < dt * 48 * wet) { out(w, R1() * .03, .012, R1() * .03, t1); spill(t1, t2.copy(w.p.vel).multiplyScalar(.6).add(one.set(R1() * .15, 0, R1() * .15)), .002 + R() * .0035); }
-        out(w, 0, .01, 0, t1); if (wet > 0 && t1.y < .16) { if (!w.pool || Math.hypot(w.pool.x - t1.x, w.pool.z - t1.z) > w.pool.size * .8 + .03) w.pool = stain(t1.x, t1.z, .02, 1); w.pool.size = Math.min(.10 + w.R * 2.6, w.pool.size + dt * (.02 + w.R * .35) * wet); w.pool.age = 0; } // a pool spreads under a wound on the ground
+        out(w, 0, .01, 0, t1); if (wet > 0 && t1.y < ground.at(t1.x, t1.z) + .16) { if (!w.pool || Math.hypot(w.pool.x - t1.x, w.pool.z - t1.z) > w.pool.size * .8 + .03) w.pool = stain(t1.x, t1.z, .02, 1); w.pool.size = Math.min(.10 + w.R * 2.6, w.pool.size + dt * (.02 + w.R * .35) * wet); w.pool.age = 0; } // a pool spreads under a wound on the ground
       }
       for (const s of strands) runStrand(s, dt); if (strands.length > MAX) strands.splice(0, strands.length - MAX);
       strands.forEach((s, k) => { for (let i = 0; i < NODES; i++) { const p = s.pts[i]; C[i].setXYZW(k, p.x, p.y, p.z, radius(s, i)); } tint.setXYZW(k, ...s.c, s.flat); }); g.instanceCount = strands.length; mesh.visible = twin.visible = strands.length > 0; if (strands.length) for (const a of [...C, tint]) { a.clearUpdateRanges(); a.addUpdateRange(0, strands.length * 4); a.needsUpdate = true; }
-      turn++; injury.update(dt, physics); let nd = 0; for (let i = blood.length - 1; i >= 0; i--) { const b = blood[i]; b.age += dt; b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); if (b.pos.y < .004 || b.age > 4) { if (b.age <= 4) stain(b.pos.x, b.pos.z, b.r * (7 + R() * 9)); blood.splice(i, 1); continue; } if ((i + turn & 1) && b.age > .03 && injury.lands(b)) { blood.splice(i, 1); continue; } const v = b.vel.length(); q1.setFromUnitVectors(UP, t1.copy(b.vel).divideScalar(v || 1)); drops.I.setMatrixAt(nd++, m4.compose(b.pos, q1, one.set(b.r * .8, b.r * (1 + Math.min(4.5, v * 1.1)), b.r * .8))); }
+      turn++; injury.update(dt, physics); let nd = 0; for (let i = blood.length - 1; i >= 0; i--) { const b = blood[i]; b.age += dt; b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); if (b.pos.y < ground.at(b.pos.x, b.pos.z) + .004 || b.age > 4) { if (b.age <= 4) stain(b.pos.x, b.pos.z, b.r * (7 + R() * 9)); blood.splice(i, 1); continue; } if ((i + turn & 1) && b.age > .03 && injury.lands(b)) { blood.splice(i, 1); continue; } const v = b.vel.length(); q1.setFromUnitVectors(UP, t1.copy(b.vel).divideScalar(v || 1)); drops.I.setMatrixAt(nd++, m4.compose(b.pos, q1, one.set(b.r * .8, b.r * (1 + Math.min(4.5, v * 1.1)), b.r * .8))); }
       drops.I.count = drops.R.count = nd; drops.I.instanceMatrix.needsUpdate = true;
-      for (let i = stains.length - 1; i >= 0; i--) { const s = stains[i]; s.age += dt; if (s.age > 60) stains.splice(i, 1); } let ns = 0; for (const s of stains) { splats.I.setMatrixAt(ns, m4.compose(t1.set(s.x, .003 + ns * .000012, s.z), q1.setFromAxisAngle(UP, s.rot), one.setScalar(s.size))); splats.fade.setX(ns++, Math.min(1, (60 - s.age) / 8) * .94 + s.shape); }
+      for (let i = stains.length - 1; i >= 0; i--) { const s = stains[i]; s.age += dt; if (s.age > 60) stains.splice(i, 1); } let ns = 0; for (const s of stains) { splats.I.setMatrixAt(ns, m4.compose(t1.set(s.x, ground.at(s.x, s.z) + .010 + ns * .000012, s.z), ground.tilt(s.x, s.z, q1).multiply(q2.setFromAxisAngle(UP, s.rot)), one.setScalar(s.size))); splats.fade.setX(ns++, Math.min(1, (60 - s.age) / 8) * .94 + s.shape); }
       splats.I.count = splats.R.count = ns; splats.I.instanceMatrix.needsUpdate = splats.fade.needsUpdate = true;
-      for (let i = gibs.length - 1; i >= 0; i--) { const b = gibs[i]; b.age += dt; if (b.age > 45) { gibs.splice(i, 1); continue; } const rest = b.size * .008; if (!b.down) { b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); q1.setFromAxisAngle(t1.copy(b.spin).normalize(), b.spin.length() * dt); b.q.premultiply(q1); if (R() < dt * 22) spill(b.pos, t2.copy(b.vel).multiplyScalar(.5), .0016 + R() * .002);
+      for (let i = gibs.length - 1; i >= 0; i--) { const b = gibs[i]; b.age += dt; if (b.age > 45) { gibs.splice(i, 1); continue; } const rest = ground.at(b.pos.x, b.pos.z) + b.size * .008; if (!b.down) { b.vel.y -= 9.8 * dt; b.pos.addScaledVector(b.vel, dt); q1.setFromAxisAngle(t1.copy(b.spin).normalize(), b.spin.length() * dt); b.q.premultiply(q1); if (R() < dt * 22) spill(b.pos, t2.copy(b.vel).multiplyScalar(.5), .0016 + R() * .002);
         if (b.pos.y < rest) { b.pos.y = rest; stain(b.pos.x, b.pos.z, .015 + b.size * .035); if (b.vel.y < -.6) this.onWet?.('plop', b.pos, Math.min(1, -b.vel.y / 5)); if (b.vel.y < -1) { b.vel.y *= -.22; b.vel.x *= .45; b.vel.z *= .45; b.spin.multiplyScalar(.4); } else b.down = true; } } put('gob', b.pos, b.q, b.size * Math.min(1, (45 - b.age) / 3)); }
       for (const k in B) { B[k].I.count = B[k].R.count = Math.min(n[k], B[k].I.instanceMatrix.count); B[k].I.instanceMatrix.needsUpdate = true; }
     },

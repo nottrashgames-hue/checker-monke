@@ -1,17 +1,16 @@
 // Draws the ragdolls: the ape's own sculpt, bent by the jointed parts in physics.js.
 import * as THREE from 'three';
 import { DOLL, jawAt } from './doll.js';
-import { createBrain, stance } from './npc.js';
 const V3 = THREE.Vector3, Q = THREE.Quaternion, PER = 14;
 
 export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appear, flesh, injury }) {
   const pool = [], one = new V3(1, 1, 1), qs = DOLL.parts.map(() => new Q()), inv = DOLL.parts.map(d => d.r0.clone().invert()), t = new V3(), q1 = new Q(), q2 = new Q(), NECK = new V3(...avatar.rig.neck), BELLY = new V3(0, -.36, .07);
-  const looks = (fur, tip, skin) => ({ ...U, uFur: { value: new THREE.Color(fur) }, uTip: { value: new THREE.Color(tip) }, uSkin: { value: new THREE.Color(skin) }, uScan: { value: 1 }, uTorn: { value: Array.from({ length: 7 }, () => new THREE.Vector4()) }, uCutA: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) }, uCutB: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) }, uSock: { value: new THREE.Vector2() }, uRip: { value: new THREE.Vector4() }, uBroke: { value: new THREE.Vector4() }, uJaw: { value: new THREE.Vector2(9, 0) } });
+  const looks = (fur, tip, skin) => ({ ...U, uFur: { value: new THREE.Color(fur) }, uTip: { value: new THREE.Color(tip) }, uSkin: { value: new THREE.Color(skin) }, uScan: { value: 1 }, uCutA: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uCutB: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uRip: { value: new THREE.Vector4() }, uBroke: { value: new THREE.Vector4() }, uJaw: { value: new THREE.Vector2(9, 0) } });
   const slot = () => {
     const u = looks('#fff', '#fff', '#fff'), gaze = { uGaze: { value: new THREE.Vector2(.18, .22) } }, skel = avatar.makeSkeleton(), coat = injury.coat(), wear = { ...flesh, body: coat.geos[0], head: coat.geos[1] }, real = avatar.instance(null, skel, u, gaze, true, wear), mirror = avatar.instance(stencil, skel, u, gaze, true, wear);
     real.root.visible = mirror.root.visible = false; scene.add(real.root); refl.add(mirror.root); const s = { u, skel, real, mirror, coat, cuts: 0, doll: null }; pool.push(s); return s;
   };
-  for (let i = 0; i < 4; i++) slot(); let next = Math.floor(Math.random() * palette.length);
+  for (let i = 0; i < 4; i++) slot();
   // where a point of the rest pose has gone, carried by part i (or by the lower half of a broken one)
   const lows = {}, carry = (p, q, i, x, out) => out.copy(x).sub(DOLL.parts[i].c).applyQuaternion(q).add(p.pos), at = (P, i, x, out) => carry(P[i], qs[i], i, x, out), low = (P, i, x, out) => lows[i] ? carry(lows[i].p, lows[i].q, i, x, out) : at(P, i, x, out), lq = i => lows[i]?.q ?? qs[i];
   const jq = new Q();
@@ -32,22 +31,16 @@ export function createRagdolls(scene, avatar, { U, stencil, refl, palette, appea
       });
     });
   }
-  // the still pose, for the menu and the aim preview
+  // the still pose, for the aim preview
   const ghost = (() => { const pos = [], nor = [], idx = []; for (const g of avatar.low) { const p = g.attributes.position, n = g.attributes.normal, o = pos.length / 3; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i) - DOLL.at.x, p.getY(i) - DOLL.at.y, p.getZ(i) - DOLL.at.z); nor.push(n.getX(i), n.getY(i), n.getZ(i)); } for (const i of g.index.array) idx.push(i + o); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); return g; })();
-  // the living ones are shown the way they stand: the same skinning, done once on the processor
-  const standing = (() => {
-    const skel = avatar.makeSkeleton(); pose({ skel }, stance(createBrain('stand', new V3(), 0))); const M = skel.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, skel.boneInverses[i])), pos = [], nor = [], idx = [], p = new V3(), n = new V3(), v = new V3(), A = new V3(), B = new V3();
-    for (const g of avatar.low) { const at = g.attributes, o = pos.length / 3; for (let i = 0; i < at.position.count; i++) { p.fromBufferAttribute(at.position, i); n.fromBufferAttribute(at.normal, i); A.set(0, 0, 0); B.set(0, 0, 0); for (let k = 0; k < 4; k++) { const w = at.skinWeight.getComponent(i, k); if (!w) continue; const m = M[at.skinIndex.getComponent(i, k)]; A.addScaledVector(v.copy(p).applyMatrix4(m), w); B.addScaledVector(v.copy(n).transformDirection(m), w); } pos.push(A.x, A.y - .252, A.z); nor.push(...B.normalize()); } for (const i of g.index.array) idx.push(i + o); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); return { g, skel };
-  })();
-  const mini = (up, colour) => { const I = avatar.instance(null, up ? standing.skel : undefined, looks(...palette[colour].slice(1, 4)), { uGaze: { value: new THREE.Vector2() } }, true), G = new THREE.Group(), face = new THREE.Group(); if (!up) { const k = avatar.makeSkeleton(); k.bones.forEach((b, i) => b.matrixWorld.copy(k.boneInverses[i]).invert()); I.pose(k); } else { I.head.matrix.copy(up.bones[30].matrixWorld); I.head.matrixWorldNeedsUpdate = true; } I.root.position.set(0, up ? -.36 : .26, up ? 0 : -DOLL.at.z); face.rotation.y = Math.PI; face.add(I.root); G.add(face); return G; };
+  const mini = colour => { const I = avatar.instance(null, undefined, looks(...palette[colour].slice(1, 4)), { uGaze: { value: new THREE.Vector2() } }, true), G = new THREE.Group(), face = new THREE.Group(), k = avatar.makeSkeleton(); k.bones.forEach((b, i) => b.matrixWorld.copy(k.boneInverses[i]).invert()); I.pose(k); I.root.position.set(0, .26, -DOLL.at.z); face.rotation.y = Math.PI; face.add(I.root); G.add(face); return G; };
   return {
-    pool, ghost, mini, standing,
+    pool, ghost, mini,
     update(physics) {
       const dolls = physics.props.filter(p => p.doll?.parts[0] === p).map(p => p.doll); for (const s of pool) if (s.doll && !dolls.includes(s.doll)) { s.doll = null; s.real.root.visible = s.mirror.root.visible = false; }
       for (const d of dolls) {
         let s = pool.find(x => x.doll === d);
-        if (!s) { s = pool.find(x => !x.doll) ?? slot(); s.doll = d; const c = palette[next++ % palette.length]; d.fur = c[1]; injury.clear(s); s.u.uFur.value.set(c[1]); s.u.uTip.value.set(c[2]); s.u.uSkin.value.set(c[3]); s.real.root.visible = s.mirror.root.visible = true; }
+        if (!s) { s = pool.find(x => !x.doll) ?? slot(); s.doll = d; d.shown = true; const c = d.tint ? ['', ...d.tint] : palette[d.look % palette.length]; d.fur = c[1]; injury.clear(s); s.u.uFur.value.set(c[1]); s.u.uTip.value.set(c[2]); s.u.uSkin.value.set(c[3]); s.real.root.visible = s.mirror.root.visible = true; }
         const a = Math.min(1, (physics.time - d.parts[0].born) / appear); s.u.uScan.value = a;
         pose(s, d.parts, d.low, d); const loose = d.jaw.state !== 'in'; s.u.uRip.value.w = loose ? 1 : 0; s.u.uJaw.value.set(d.jaw.front, d.jaw.way); s.u.uBroke.value.set(...[2, 3, 5, 6].map(i => d.low[i] ? 1 : 0));
         for (const x of [s.real, s.mirror]) { x.wounds[7].visible = loose; for (const e of x.head.children) e.visible = a > .85; }

@@ -10,14 +10,15 @@ const n0 = new V3(), pa = new V3(), pb = new V3(), lp = new V3();
 export class Locomotion {
   constructor() {
     this.pos = new V3(0, 0, 0);         // rig origin
-    this.vel = new V3(); this.boxes = []; this.shapes = []; this.held = [null, null]; this.loaded = [false, false]; this.hitProp = null; this.soft = false; this.hist = []; this.avg = new V3(); this.prev = new V3(); this.lastHead = new V3();
+    this.vel = new V3(); this.map = null; this.boxes = []; this.shapes = []; this.held = [null, null]; this.loaded = [false, false]; this.hitProp = null; this.soft = false; this.hist = []; this.avg = new V3(); this.prev = new V3(); this.lastHead = new V3();
     this.hands = [0, 1].map(() => ({ last: new V3(), touching: false, hit: null, n: new V3(0, 1, 0) }));
     this.grounded = false; this.ready = false; this.onTap = null; this.onLand = null; this.onPress = null; this.onHit = null;
+    this.bodies = []; this.loose = 0; // other players' heads and bellies [{ c, r, vel }], and for how long a blow keeps your hands from holding on
   }
-  // signed distance + normal of the whole world: the infinite plane, fixed boxes, and loose props near the player.
-  // With `soft` on (head and torso) a prop only counts when it is underneath: you can stand on a crate, or shove it aside
+  // signed distance + normal of the whole world: the land and what grows on it (src/forest.js, or a plain floor without one), fixed boxes, and loose props near the player.
+  // With `soft` on (head and torso) a prop only counts when it is underneath: you can stand on a ragdoll, or shove it aside
   sdf(p, n) {
-    let d = p.y; n.set(0, 1, 0); this.what = 'ground'; this.hitProp = null;
+    let d = p.y; if (this.map) d = this.map.sdf(p, n); else n.set(0, 1, 0); this.what = this.map?.what ?? 'ground'; this.hitProp = null;
     for (const b of this.boxes) {
       const c = Math.cos(b.yaw), s = Math.sin(b.yaw), X = p.x - b.c.x, Z = p.z - b.c.z;
       const lx = X * c - Z * s, lz = X * s + Z * c, ly = p.y - b.c.y;
@@ -33,6 +34,7 @@ export class Locomotion {
     for (const s of this.shapes) {
       if (s.prop.dead || this.soft && p.y < s.top + .02) continue;
       const l = lp.copy(p).sub(s.c).applyQuaternion(s.qi), rad = s.t === 'cyl' ? Math.hypot(l.x, l.z) : 0;
+      if (s.t === 'cap') { const y = Math.max(-s.h.y, Math.min(s.h.y, l.y)), e = Math.hypot(l.x, l.y - y, l.z) - s.h.x; if (e >= d) continue; d = e; this.what = 'body'; this.hitProp = s.prop; n.set(l.x, l.y - y, l.z); if (n.lengthSq() < 1e-9) n.set(0, 1, 0); n.applyQuaternion(s.q).normalize(); continue; }
       const qx = s.t === 'cyl' ? rad - s.h.x : Math.abs(l.x) - s.h.x, qy = Math.abs(l.y) - s.h.y, qz = s.t === 'cyl' ? -1 : Math.abs(l.z) - s.h.z;
       const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0), out = Math.hypot(ox, oy, oz), e = out + Math.min(Math.max(qx, qy, qz), 0);
       if (e >= d) continue; d = e; this.what = 'wood'; this.hitProp = s.prop; let nx = ox, ny = oy, nz = oz;
@@ -66,12 +68,14 @@ export class Locomotion {
   reach(head, h) { const d = h.clone().sub(head), l = d.length(); return l < ARM ? h : head.clone().addScaledVector(d, ARM / l); }
   reset(headL, handsL, toWorld) { this.vel.set(0, 0, 0); this.hist.length = 0; this.avg.set(0, 0, 0); this.prev.copy(this.pos); this.lastHead.copy(toWorld(headL)); handsL.forEach((h, i) => { this.hands[i].last.copy(toWorld(h)); this.hands[i].touching = false; }); this.loaded[0] = this.loaded[1] = false; this.ready = true; }
   turned(yaw) { const a = new V3(0, 1, 0); this.vel.applyAxisAngle(a, yaw); for (const h of this.hist) h.v.applyAxisAngle(a, yaw); }
+  // knocked, dragged or thrown: your grip on the ground goes for a moment, so it really moves you
+  kick(v, loose = .25) { this.vel.add(v).clampLength(0, 11); this.loose = Math.max(this.loose, loose); if (loose > .1) { this.hist.length = 0; this.avg.set(0, 0, 0); } }
   // call after moving the rig by hand (turning, teleporting) so it does not count as speed
   rebase(headL, handsL, toWorld) { this.prev.copy(this.pos); this.lastHead.copy(toWorld(headL)); }
 
   step(dt, headL, handsL, toWorld) {
     if (!this.ready) this.reset(headL, handsL, toWorld);
-    const { pos, vel, hands } = this;
+    const { pos, vel, hands } = this; this.map?.focus(toWorld(headL));
     /* rigidbody: gravity, then keep the head and torso out of the world */
     vel.y -= G * dt; const vyIn = vel.y; pos.addScaledVector(vel, dt);
     this.soft = true; const was = this.grounded; this.grounded = false; const nn = new V3();
@@ -83,7 +87,9 @@ export class Locomotion {
       const s = Math.hypot(vel.x, vel.z), k = s > 1e-5 ? Math.max(0, s - 5.5 * dt) / s : 0; vel.x *= k; vel.z *= k;
       if (!was && vyIn < -1.5) this.onLand?.(-vyIn);
     }
-    this.soft = false;
+    // two players cannot be in the same place: each gives way by half, and speed passes from one to the other
+    for (const [dy, r] of [[-.02, .13], [-.27, .15], [-.44, .15]]) { const p = toWorld(headL); p.y += dy; for (const b of this.bodies) { nn.copy(p).sub(b.c); const l = nn.length(), over = r + b.r - l; if (over <= 0) continue; if (l > 1e-4) nn.divideScalar(l); else nn.set(1, 0, 0); if (nn.y < .7) nn.setY(nn.y * .3).normalize(); pos.addScaledVector(nn, Math.min(over * .5, .04)); const v = nn.dot(vel) - nn.dot(b.vel); if (v < 0) { vel.addScaledVector(nn, -v * .6); if (v < -1) this.loose = Math.max(this.loose, .12); if (v < -1.2) this.onBump?.(b, -v); } } }
+    this.soft = false; const loose = this.loose > 0; this.loose = Math.max(0, this.loose - dt);
     /* hands */
     const cur = i => { const h = toWorld(headL); return this.reach(h, toWorld(handsL[i])); };
     const fin = new V3(), move = new V3(), g = -2 * G * dt * dt, col = [false, false], hard = [1, 1], push = [new V3(), new V3()], slam = Math.hypot(vel.x, vel.y, vel.z);
@@ -99,7 +105,7 @@ export class Locomotion {
         continue;
       }
       this.loaded[i] = false; move.copy(c).sub(h.last); move.y += g;
-      const hit = this.sweepSlide(h.last, HAND_R, move, fin, .001);
+      if (loose) h.touching = false; const hit = this.sweepSlide(h.last, HAND_R, move, fin, loose ? 1 : .001);
       if (hit) {
         push[i].copy(h.touching ? h.last : fin).sub(c); col[i] = true; h.n.copy(hit.n);
         if (hit.prop) { // loose things only push back as hard as their weight allows, unless something is holding them up
@@ -108,7 +114,7 @@ export class Locomotion {
           this.onPress?.(i, hit.prop, fin, c.clone().sub(fin), dt); push[i].multiplyScalar(k); if (k < 1) h.last.copy(fin);
         }
         if (!h.touching) this.onTap?.(i, Math.min(1, (move.length() / Math.max(dt, .004)) / 4 + slam * .05), hit.what);
-        vel.multiplyScalar(1 - hard[i]);
+        if (!loose) vel.multiplyScalar(1 - hard[i]); else if (vel.y < 0 && hit.n.y > .7) vel.y *= .6;
       }
     }
     const both = (col[0] || hands[0].touching) && (col[1] || hands[1].touching);
@@ -120,17 +126,17 @@ export class Locomotion {
     this.soft = false; pos.add(mv);
     const head = toWorld(headL); this.lastHead.copy(head);
     // torso on the floor again after the push, so pressing down lifts you and pulling up never sinks you
-    if (head.y < BODY_H) { pos.y += BODY_H - head.y; this.lastHead.y = BODY_H; }
+    const low = BODY_H + (this.map?.height(head.x, head.z) ?? 0); if (head.y < low) { pos.y += low - head.y; this.lastHead.y = low; }
     for (let i = 0; i < 2; i++) {
       const c = cur(i), h = hands[i]; if (this.held[i]) { h.last.copy(this.held[i].anchor); continue; } move.copy(c).sub(h.last);
-      const hit = this.sweepSlide(h.last, HAND_R, move, fin, both ? SLIDE : .001);
+      const hit = this.sweepSlide(h.last, HAND_R, move, fin, loose ? 1 : both ? SLIDE : .001);
       if (hit) { h.last.copy(fin); col[i] = true; h.n.copy(hit.n); } else h.last.copy(c);
     }
     /* averaged velocity -> launch. Time based, so 72 / 90 / 120 Hz headsets all jump the same */
     this.hist.push({ v: pos.clone().sub(this.prev).divideScalar(dt), dt }); this.prev.copy(pos);
     let T = this.hist.reduce((s, h) => s + h.dt, 0); while (this.hist.length > 1 && T - this.hist[0].dt > HISTORY) T -= this.hist.shift().dt;
     this.avg.set(0, 0, 0); for (const h of this.hist) this.avg.addScaledVector(h.v, h.dt / Math.max(T, HISTORY));
-    if (col[0] && hard[0] === 1 || col[1] && hard[1] === 1) { const s = this.avg.length(); if (s > VEL_LIMIT) vel.copy(this.avg).multiplyScalar(Math.min(JUMP_MULT, MAX_JUMP / s)); }
+    if (!loose) if (col[0] && hard[0] === 1 || col[1] && hard[1] === 1) { const s = this.avg.length(); if (s > VEL_LIMIT) vel.copy(this.avg).multiplyScalar(Math.min(JUMP_MULT, MAX_JUMP / s)); }
     for (let i = 0; i < 2; i++) {
       const c = cur(i), h = hands[i];
       if (!this.held[i] && col[i] && c.distanceTo(h.last) > UNSTICK && this.sdf(c, nn) > HAND_R) { h.last.copy(c); col[i] = false; }

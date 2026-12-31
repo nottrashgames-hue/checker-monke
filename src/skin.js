@@ -14,7 +14,7 @@ export function createSkin(geos) {
     coat() {
       const own = geos.map(g => { const x = new THREE.BufferGeometry(); for (const k in g.attributes) x.setAttribute(k, g.attributes[k]); x.setIndex(g.index); const a = new THREE.BufferAttribute(new Uint8Array(g.attributes.position.count * 4), 4, true).setUsage(THREE.DynamicDrawUsage); x.setAttribute('hurt', a); return x; }), A = own.map(g => g.attributes.hurt);
       let any = false; return {
-        geos: own,
+        geos: own, get worn() { return any; },
         paint(p, r, what, amount, n) { near(p, r, (m, i, d) => { if (n && N[m].getX(i) * n.x + N[m].getY(i) * n.y + N[m].getZ(i) * n.z < -.15) return; const a = A[m], k = i * 4 + what, f = 1 - (d / r) ** 2; a.array[k] = Math.min(255, a.array[k] + amount * f * 255); a.needsUpdate = any = true; }); },
         wash() { if (any) A.forEach(a => { a.array.fill(0); a.needsUpdate = true; }); any = false; },
         dry(k) { if (!any) return; any = false; A.forEach(a => { for (let i = 0; i < a.array.length; i += 4) if (a.array[i]) { a.array[i] = Math.max(0, a.array[i] - k); any = true; } a.needsUpdate = true; }); },
