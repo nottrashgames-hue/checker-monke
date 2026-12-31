@@ -87,16 +87,22 @@ def shotgun():
     for z, y in ((-28, -3.5), (28, -3.5), (-90, 6)): pin(2.7, -17.0, 17.0, z, y, 'bright')
     screw(3.6, -16.4, 46, 24, -1, 35, 'blued')
     # trigger group
-    g = prism(spline([(-49, -12.6, 1), (-46, -17), (-42, -31), (-33, -39), (-18, -41), (2, -40), (18, -35), (27, -24), (36, -17), (62, -14.5), (64, -12.6, 1)], 8), -5.6, 5.6, 'alloy')
-    boole(g, prism(spline([(-41, -15.6), (-37, -29), (-30, -35.4), (-17, -37.6), (1, -36.6), (14, -31.5), (20, -22), (19, -16), (0, -14.8), (-25, -14.8)], 8), -20, 20, 'alloy')); bevel(g, 1.3, 3)
+    g = prism(spline([(-33, -12.6, 1), (-30, -17), (-26, -31), (-17, -39), (-2, -41), (18, -40), (34, -35), (43, -24), (52, -17), (78, -14.5), (80, -12.6, 1)], 8), -5.6, 5.6, 'alloy')
+    boole(g, prism(spline([(-25, -15.6), (-21, -29), (-14, -35.4), (-1, -37.6), (17, -36.6), (30, -31.5), (36, -22), (35, -16), (16, -14.8), (-9, -14.8)], 8), -20, 20, 'alloy')); bevel(g, 1.3, 3)
     o = box(-9.5, 9.5, -14.6, -12.4, -50, 66, 'alloy'); bevel(o, .8)
-    t = prism(spline([(-7, -12), (-7.5, -19), (-10, -26), (-14.5, -31.5), (-13, -33.6), (-8.5, -31), (-4, -25), (-1.5, -18), (0, -12)], 6), -3.1, 3.1, 'bright'); bevel(t, 1.0, 3)
-    pin(3.4, -8.2, 8.2, 26, -19.5, 'alloy'); pin(3.6, 8.0, 8.5, 26, -19.5, 'red')
+    t = prism(spline([(9, -12), (8.5, -19), (6, -26), (1.5, -31.5), (3, -33.6), (7.5, -31), (12, -25), (14.5, -18), (16, -12)], 6), -3.1, 3.1, 'bright'); bevel(t, 1.0, 3)
+    pin(3.4, -8.2, 8.2, 42, -19.5, 'alloy'); pin(3.6, 8.0, 8.5, 42, -19.5, 'red')
     # stock
-    line = spline([(50, 43), (74, 41), (98, 36), (124, 32), (152, 32), (200, 32), (270, 30), (356, 27, 1), (362, -96, 1), (330, -91), (250, -70), (190, -54), (146, -43), (124, -41), (109, -46), (103, -60), (108, -82), (111, -98), (103, -107), (84, -110), (66, -107), (57, -98), (50, -76), (41, -48), (34, -28), (33, -14), (44, -5)], 9)
-    wide = lambda z, y: 14.6 + 5.4 * np.clip((z - 120) / 190, 0, 1)**1.2 + 1.6 * np.clip((-40 - y) / 40, 0, 1) * (z < 130); soft = lambda z, y: 13.6 + 3 * np.clip((z - 150) / 150, 0, 1)
-    carved(line, wide, soft, 'walnut', 6500, z=(-1e9, 338), lip=.6); carved(line, wide, soft, 'spacer', 500, z=(338.1, 340.4), lip=.2); carved(line, wide, soft, 'rubber', 2600, z=(340.5, 358), lip=3)
-    o = pin(3, -2.5, 2.5, 292, -83.5, 'blued'); lathe([(2.2, -2), (5.4, -2), (5.4, 2), (2.2, 2)], 292, -87.5, 'blued', 24, axis='x', closed=True)
+    line = spline([(50, 42), (68, 33), (84, 22.5), (100, 13.5), (115, 10), (130, 12), (146, 16.5), (163, 18), (200, 14.5), (270, 5), (354, -7, 1), (360, -131, 1), (325, -121), (265, -101), (212, -80), (182, -67), (163, -56), (152, -49.5), (146, -52.5, 1), (114, -68.5, 1), (106, -58.5), (97, -43.5), (86, -28), (76, -17), (60, -11.5), (44, -5)], 9)
+    wide = lambda z, y: 13.6 + 3.2 * np.clip((z - 65) / 14, 0, 1) + 3.4 * np.clip((z - 135) / 190, 0, 1); soft = lambda z, y: 13.4 + 2.0 * np.clip((z - 65) / 14, 0, 1) + 2.0 * np.clip((z - 150) / 150, 0, 1) - 7.5 * np.clip((z * .66 - y * .75 - 104) / 24, 0, 1) * np.clip((160 - z) / 12, 0, 1)
+    carved(line, wide, soft, 'walnut', 7500, step=1.3, z=(-1e9, 338), lip=.6); carved(line, wide, soft, 'spacer', 500, z=(338.1, 340.4), lip=.2); carved(line, wide, soft, 'rubber', 2600, z=(340.5, 358), lip=3)
+    # the cap on the end of the grip, square to it
+    a = math.atan2(16, 32); c, s = math.cos(a), math.sin(a)
+    for mat, k, lo, hi in (('spacer', 1.0, -1.2, 1.2), ('blued', .985, 1.0, 3.6)):
+        o = bar([(15.4 * k * math.cos(t), 18.6 * k * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 48, endpoint=False)], lo, hi, mat); bevel(o, .7 if hi > 2 else .2, 2)
+        for v in o.data.vertices: x, y, z = v.co; v.co = (x, -60.5 + y * s - z * c, 128.6 + y * c + z * s)
+        tidy(o)
+    o = pin(3, -2.5, 2.5, 292, -110, 'blued'); lathe([(2.2, -2), (5.4, -2), (5.4, 2), (2.2, 2)], 292, -115, 'blued', 24, axis='x', closed=True)
     # fore-end: its own piece, round its own middle
     p = [(13.0, -62)]; p += [(19.5, -62), (22.4, -60.8), (23.6, -58)]
     for i in range(8): c = -47.6 + i * 13.6; p += [(24.6, c - 4.6), (24.9, c - 2.6), (24.9, c + 2.6), (24.6, c + 4.6), (22.3, c + 6.0), (22.0, c + 6.8), (22.3, c + 7.6)]
@@ -248,9 +254,8 @@ for n, m in mats.items():
         a = M.x.m('ARCTAN2', M.y - 6) * (13.9 / 1.5); k = M.z.step(-478.6, -478) * M.z.step(-464, -464.6); steel(M, BLUE, .34, .9, k * (1 - (a + M.z / 1.5).tri().max((a - M.z / 1.5).tri())) * .45)
     elif n == 'brass': steel(M, (.72, .47, .17), .26, .2, bare=(.85, .62, .28))
     elif n == 'walnut': # cut checkering on both sides of the grip, with a plain border
-        def edge(a, b, c): return M.z * a + M.y * b + c
-        d = edge(.93, .37, -30.5).min(edge(-.98, -.18, 83)).min(M.y + 95).min(-34 - M.y) ; inside = d.step(1.6, 2.0) * M.nx.abs().step(.35, .6); line = d.step(-.2, .1) * d.step(1.3, 1.0) * M.nx.abs().step(.35, .6)
-        walnut(M, inside * (diamonds(M, 2.1, .62) * .85 - .55) - line * .35, inside, .42, (.050, .019, .012))
+        a, b = M.z * .66 - M.y * .75 - 75.7, M.z * .75 + M.y * .66 - 66.4; d = (b + 14.5).min(13.5 - b).min(a * .85 + b * .5 + 18).min(a * .85 - b * .5 + 18).min(27 - a); inside = d.step(1.4, 1.8) * M.nx.abs().step(.25, .5); line = d.step(-.2, .1) * d.step(1.2, .9) * M.nx.abs().step(.25, .5); u, v = (a + b * .55) / 1.9, (a - b * .55) / 1.9
+        walnut(M, inside * ((1 - u.tri().max(v.tri())) * .85 - .55) - line * .35, inside, .42, (.050, .019, .012))
     elif n == 'forewood': walnut(M, gloss=.42, tone=(.050, .019, .012))
     elif n == 'grip':
         a, b = (M.z - 22.6) , (M.y + 20); c, d = (M.z - 52.4), (M.y + 76); far = ((a.abs() * .8 + b.abs() * .55).min(c.abs() * .8 + d.abs() * .55)); inside = far.step(7.2, 7.5) * (M.open(1).step(.2, .4)) * M.nx.abs().step(.55, .8); walnut(M, inside * (diamonds(M, 1.85, .62) * .8 - .45) - far.step(6.0, 6.3) * far.step(7.3, 7.0) * .3, inside, .40, BROWN, .84)
