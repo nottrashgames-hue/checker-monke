@@ -58,7 +58,7 @@ world.computer.onKey = ([what, n], side) => {
   sfx.key(what === 'page' || what === 'lobby' ? 'channel' : what); if (side >= 0) buzz(side, .5, 22);
 };
 const [avatar, physics, sculpts, flesh, guns] = await Promise.all([loadInsides().then(x => createAvatar(U, world.stencil, x)), createPhysics(world.boxes), loadSculpts(['gun', 'gob']), loadFlesh(), loadGuns(renderer), world.ready]);
-const items = createItems(scene, { physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, guns, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
+const items = createItems(scene, { renderer, physics, stencil: world.stencil, reflMatrix: world.reflMatrix, stand: world.stand, sculpts, guns, flesh, avatar, U, palette: PALETTE }); U.uShadow.value = avatar.shadow;
 avatar.refl.root.matrix.copy(world.reflMatrix); scene.add(avatar.real.root, avatar.refl.root);
 
 /* ---------- other players ---------- */

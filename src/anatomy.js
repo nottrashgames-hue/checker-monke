@@ -5,14 +5,14 @@ const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; retu
 const ell = (x, y, z, cx, cy, cz, rx, ry, rz) => { x -= cx; y -= cy; z -= cz; const a = hyp(x / rx, y / ry, z / rz), b = hyp(x / rx / rx, y / ry / ry, z / rz / rz); return b < 1e-9 ? -Math.min(rx, ry, rz) : a * (a - 1) / b; };
 const cone = (x, y, z, a, b, ra, rb = ra) => { const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2], t = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0, 1); return hyp(px - bx * t, py - by * t, pz - bz * t) - ra - (rb - ra) * t; };
 const box = (x, y, z, hx, hy, hz, r) => { x = Math.abs(x) - hx + r; y = Math.abs(y) - hy + r; z = Math.abs(z) - hz + r; return hyp(Math.max(x, 0), Math.max(y, 0), Math.max(z, 0)) + Math.min(Math.max(x, y, z), 0) - r; };
-const WIDE = 1.13, S = [.142, -.215, .072], D = [.6816036551, -.7317215709, 0], N = [-.7317215709, -.6816036551, 0];
+export const WIDE = 1.13, S = [.142, -.215, .072], D = [.6816036551, -.7317215709, 0], N = [-.7317215709, -.6816036551, 0];
 
-export const BONE = { bone: 0, tooth: 1, gristle: 2 };
+export const BONE = { bone: 0, gristle: 2 };
 export const ORGAN = { none: 0, brain: 1, lung: 2, heart: 3, liver: 4, stomach: 5, gut: 6, colon: 7, tongue: 8, gum: 9, artery: 10, nerve: 11, windpipe: 12, lining: 15 };
 
 /* ---- head: everything is worked out for one side and widened like the face is ---- */
 const mouthY = ax => -.0755 + 2.2 * Math.min(.058, ax) ** 2, ARCH = { z: -.008, rx: .054, rz: .053 };
-const TEETH = [1, -1].flatMap(up => Array.from({ length: 6 }, (_, i) => { const a = (i + .5) * .245, x = Math.sin(a) * ARCH.rx, z = ARCH.z - Math.cos(a) * ARCH.rz, big = i === 2 ? 1.25 : 1, w = i < 2 ? .0056 : i === 2 ? .0052 : .0062; return { x, z, y: mouthY(x) + up * (.0072 * (i === 2 ? 1.1 : 1)), c: Math.cos(a), s: Math.sin(a), h: [w, .0082 * big, i > 2 ? .0052 : .0036], up }; }));
+export const TEETH = [1, -1].flatMap(up => Array.from({ length: 6 }, (_, i) => { const a = (i + .5) * .245, x = Math.sin(a) * ARCH.rx, z = ARCH.z - Math.cos(a) * ARCH.rz, big = i === 2 ? 1.25 : 1, w = i < 2 ? .0056 : i === 2 ? .0052 : .0062; return { x, z, y: mouthY(x) + up * (.0072 * (i === 2 ? 1.1 : 1)), c: Math.cos(a), s: Math.sin(a), h: [w, .0082 * big, i > 2 ? .0052 : .0036], up }; }));
 const archOut = (ax, z) => { const X = ax, Z = Math.min(0, z - ARCH.z), k = hyp(X / ARCH.rx, Z / ARCH.rz) || 1e-6; return (k - 1) * hyp(X, Z) / k; }; // how far outside the row of teeth
 const spine = (x, y, z) => { // a stack of vertebrae, with a spur at the back of each
   if (y > -.095 || y < -.60) return 9; const zc = y > -.22 ? .092 + (-.095 - y) * .30 : .130, k = Math.round(y / .027) * .027, Y = y - k; let d = hyp(Math.max(0, hyp(x, z - zc) - .0125), Math.max(0, Math.abs(Y) - .0078)) - .0024; d = Math.min(d, cone(x, y, z, [0, k, zc + .010], [0, k - .010, zc + .030], .0042, .003)); return Math.min(d, cone(Math.abs(x), y, z, [.006, k, zc + .006], [.027, k - .002, zc + .014], .004, .003)); };
@@ -26,8 +26,6 @@ function head(x, y, z, out) {
   bone = Math.max(bone, -(orbit + .0005)); bone = Math.max(bone, -b);
   let jaw = smax(Math.abs(out2 + .004) - .0060, Math.abs(y - my + .0245) - .0095, .004); jaw = Math.max(jaw, z - .010); // the lower jaw, and up to its hinge
   jaw = smin(jaw, cone(ax, y, z, [.0515, -.098, -.004], [.066, -.082, .030], .0085, .0085), .008); jaw = smin(jaw, cone(ax, y, z, [.066, -.082, .030], [.078, -.034, .032], .0085, .0062), .008); bone = Math.min(bone, jaw);
-  let tooth = 9; if (z < .05 && Math.abs(y - my) < .035) for (const t of TEETH) { const dx = ax - t.x, dz = z - t.z, u = dx * t.c + dz * t.s, v = -dx * t.s + dz * t.c, yy = (y - t.y) * t.up; tooth = Math.min(tooth, box(u * (1 + yy * 9), yy, v, ...t.h, .0024)); }
-  if (tooth < bone) { bone = tooth; type = BONE.tooth; }
   const s = spine(x, y, z); if (s < bone) { bone = s; type = BONE.bone; }
   const gum = Math.min(...[1, -1].map(up => smax(Math.abs(out2 + .001) - .0066, Math.abs(y - my - up * .0170) - .0050, .004)), 9); organs(Math.max(gum, z - .012), ORGAN.gum);
   organs(ell(ax, y, z, 0, my - .0095, .000, .034, .0095, .046), ORGAN.tongue); organs(b, ORGAN.brain); organs(cone(x, y, z, [0, -.02, .070], [0, -.12, .098], .012, .007), ORGAN.nerve);

@@ -57,9 +57,9 @@ export function createInjuries({ avatar, U }) {
       const m = new V3(), d = new V3(); for (const h of best) { m.add(h.rest); d.add(h.dir); left.splice(left.indexOf(h), 1); } m.divideScalar(best.length); d.normalize(); out.push({ rest: m, dir: d, n: best.length }); best.sort((a, b) => b.rest.distanceTo(m) - a.rest.distanceTo(m)); for (const h of best.slice(0, 2)) out.push({ rest: h.rest.clone().addScaledVector(t.copy(h.rest).sub(m).setLength(.030 + .02 * seedOf(h.rest)), 1), dir: d, n: 1, stray: true }); } return out.slice(0, 9);
   };
   return {
-    hide, me, self, makeBody, others, coat: () => hide.coat(avatar.low), toRest, dirWorld, dirRest, cluster, slot, start(d, s, w) { dolls = d; spill = s; wet = w; },
+    hide, me, self, makeBody, others, coat: () => hide.coat(avatar.low), slots, toRest, toWorld, dirWorld, dirRest, cluster, slot, start(d, s, w) { dolls = d; spill = s; wet = w; },
     clean() { self.heal(); for (const b of others) b.heal(); },
-    clear(s) { s.coat.wash(); s.wounds.clear(); s.blind = [false, false]; },
+    clear(s) { s.coat.wash(); s.wounds.clear(); s.jaw = null; s.blind = [false, false]; },
     // a blow leaves a bruise that darkens with every knock. It never cuts
     hurt(p, at, power) {
       const s = slot(p.doll); if (!s) return; const c = hide.closest(toRest(p, at), .11); if (!c) return; const side = t.set(R1(), R1(), R1()).cross(c.n).normalize().clone();
@@ -86,7 +86,8 @@ export function createInjuries({ avatar, U }) {
       return false;
     },
     update(dt, physics) {
-      self.follow(dt); list = physics.props.filter(p => p.doll); for (const b of others) list.push(...b.parts); if ((dry += dt) > 1.2) { me.dry(2.6 * dry); dry = 0; } for (const s of slots()) if (s.wounds.list.length) s.wounds.flow(dt, (w, out) => { const p = (s.doll ?? s.of).parts[w.no]; dirRest(p, out.set(0, -1, 0), out); out.addScaledVector(w.n, -out.dot(w.n)); if (out.lengthSq() < .01) out.set(w.n.y, -w.n.x, w.n.z * .1 + .01); out.normalize(); });
+      self.follow(dt); for (const s of slots()) { const on = s.wounds.list.some(w => w.no === 1); s.holed = on; if (!on) s.jaw = null; }
+      list = physics.props.filter(p => p.doll); for (const b of others) list.push(...b.parts); if ((dry += dt) > 1.2) { me.dry(2.6 * dry); dry = 0; } for (const s of slots()) if (s.wounds.list.length) s.wounds.flow(dt, (w, out) => { const p = (s.doll ?? s.of).parts[w.no]; dirRest(p, out.set(0, -1, 0), out); out.addScaledVector(w.n, -out.dot(w.n)); if (out.lengthSq() < .01) out.set(w.n.y, -w.n.x, w.n.z * .1 + .01); out.normalize(); });
       for (let i = leaks.length - 1; i >= 0; i--) { // blood finds its own way down over the skin
         const k = leaks[i]; k.life -= dt; if (k.life <= 0 || k.doll.gone) { leaks.splice(i, 1); continue; } if (k.rate && R() < dt * k.rate * k.life / k.full) spill(toWorld(k.p, k.src).addScaledVector(dirWorld(k.p, k.n0), .006), k.p.vel.clone().multiplyScalar(.6).addScaledVector(dirWorld(k.p, k.n0), .15), .0018 + R() * .003, k.doll);
         if ((k.t -= dt) > 0) continue; k.t = .05 + .05 * (1 - k.life / k.full); const g = dirRest(k.p, t.set(0, -1, 0)).clone(); g.addScaledVector(k.n, -g.dot(k.n)); const l = g.length(); k.side = k.side * .9 + R1() * .12; if (l > .12) k.at.addScaledVector(g, .0065 / l).addScaledVector(g.cross(k.n), k.side * .004 / l); const c = hide.closest(k.at, .035); if (c) { k.at.copy(c.p); k.n.copy(c.n); } k.s.coat.paint(k.at, .0125, BLOOD, .34, k.n);
