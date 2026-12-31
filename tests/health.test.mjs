@@ -1,0 +1,20 @@
+// What a wound does to somebody who plays. Run: node tests/health.test.mjs
+import { Vector3 as V } from 'three';
+import { Health, FAINT } from '../src/health.js';
+let bad = 0; const ok = (what, x, more = '') => { console.log(`${x ? 'ok  ' : 'FAIL'} ${what} ${more}`); if (!x) bad++; };
+const F = new V(0, 0, 1), one = (no, x, y, z) => ({ no, rest: new V(x, y, z), dir: F }), many = (no, x, y, z, n = 9) => Array.from({ length: n }, (_, i) => { const a = i * 2.4, r = .032 * Math.sqrt((i + .5) / n); return one(no, x + Math.cos(a) * r, y + Math.sin(a) * r, z); });
+const run = (f, secs = 120, press) => { const h = new Health(); f(h); let t = 0, out = 0; while (t < secs && !h.dead) { h.step(.05, press); t += .05; if (h.down && !out) out = t; } return { h, t, out, s: `(${h.dead || 'alive'} after ${t.toFixed(0)} s, out at ${out.toFixed(1)}, blood ${h.blood.toFixed(2)}, air ${h.air.toFixed(2)})` }; };
+let r = run(h => h.shot([one(0, .03, -.45, -.07)])); ok('one bullet in the belly is survived', !r.h.dead && !r.out, r.s); ok('and heals', r.h.well);
+r = run(h => { for (let i = 0; i < 5; i++) h.shot([one(0, .03 + i * .02, -.45, -.07)]); }); ok('five are not', r.h.dead === 'Bled out' && r.t > 6, r.s);
+r = run(h => h.shot([one(1, 0, .06, -.08)])); ok('one in the forehead is instant', r.h.dead.includes('brain') && r.t < .1, r.s);
+r = run(h => h.shot([one(1, .03, -.08, -.07)])); ok('one in the jaw is not', !r.h.dead, r.s);
+r = run(h => h.shot([one(0, -.01, -.31, -.03)])); ok('the heart: seconds', r.h.dead.includes('heart') && r.t > 1 && r.t < 9, r.s);
+r = run(h => h.shot([one(0, .06, -.29, -.02)])); ok('one lung: short of breath, but alive', !r.h.dead && !r.out, r.s);
+r = run(h => h.shot(many(0, 0, -.46, -.08))); ok('a shotgun in the belly: many seconds, not at once', r.h.dead && r.t > 5 && r.t < 60, r.s);
+r = run(h => h.shot(many(2, .25, -.33, .02))); ok('a shotgun in the arm ruins it but does not kill', !r.h.dead && r.h.arm[0] >= 5 && r.h.useless(0) && !r.h.useless(1), r.s);
+r = run(h => h.shot(many(1, .04, -.08, -.07))); console.log('     a shotgun in the jaw:', r.s);
+const stump = h => h.loseArm(0, .2, new V()); r = run(stump); ok('a lost arm bleeds out', r.h.dead === 'Bled out' && r.t > 15, r.s); r = run(stump, 120, () => true); ok('unless somebody presses on it', !r.h.dead && !r.out, r.s);
+const h = new Health(); let n = 0, k = 0; while (!h.dead && n < 40) { h.blow(1, 1); h.step(.5); n++; if (h.out && !k) k = n; } ok('hard punches knock out, and more of them kill', k >= 3 && n > k + 2, `(out at ${k}, dead at ${n})`);
+const z = new Health(); for (let i = 0; i < 40; i++) { z.blow(1, 1); if (z.out) break; } ok('out cold: sight goes and hands let go', z.dark === 1 && z.useless(0) && z.useless(1)); for (let i = 0; i < 120; i++) z.step(.05); ok('and you come round', !z.down && !z.dead);
+ok('weak from blood loss', (() => { const w = new Health(); w.blood = FAINT + .02; return w.power < .6 && w.dark > .7 && w.beat > 110; })());
+process.exit(bad ? 1 : 0);

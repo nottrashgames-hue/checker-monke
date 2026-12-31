@@ -1,8 +1,8 @@
 #!/bin/sh
-# the ape and the gun share nothing, so sculpt them at the same time
+# the ape and the gun share nothing, so sculpt them at the same time (tools/flesh.py paints assets/fibre*)
 node tools/sculpt.mjs ape & h=$!
 node tools/sculpt.mjs gun & g=$!
-for p in shaft gob lower upper; do node tools/sculpt.mjs $p || exit 1; done
+node tools/sculpt.mjs gob || exit 1
 wait $h && wait $g
-# then cut the ape apart for the ragdolls (tools/flesh.py paints assets/wound* and assets/fibre*)
-node tools/cut.mjs
+# then what is inside it, for the wounds
+node tools/anatomy.mjs

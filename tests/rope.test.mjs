@@ -1,0 +1,39 @@
+// The rope: how it hangs and lies, and knots. Run: node tests/rope.test.mjs
+import { Vector3 as V } from 'three';
+import { Rope, N, SEG, WIND } from '../src/rope.js';
+let bad = 0; const ok = (what, x, more = '') => { console.log(`${x ? 'ok  ' : 'FAIL'} ${what} ${more}`); if (!x) bad++; };
+const DT = 1 / 72, run = (r, s, caps, f) => { for (let t = 0; t < s; t += DT) { f?.(t); r.step(DT, caps); } }, stretch = r => Math.max(...r.p.slice(1).map((p, i) => p.distanceTo(r.p[i]) / SEG));
+const r = new Rope(new V(0, 1, 0)); run(r, 3); ok('falls and lies on the ground', r.p.every(p => p.y > .005 && p.y < .06), `(${Math.min(...r.p.map(p => p.y)).toFixed(3)} to ${Math.max(...r.p.map(p => p.y)).toFixed(3)})`); ok('comes to rest', r.still > .5);
+const pin = { node: 0, pos: new V(0, 2.6, 0) }; r.pins.set('a', pin); r.wake(); run(r, 6); ok('hangs from a hand', r.p[N - 1].y < .5 && Math.hypot(r.p[N - 1].x, r.p[N - 1].z) < .35 && stretch(r) < 1.08, `(end at ${r.p[N - 1].toArray().map(x => x.toFixed(2))}, stretch ${stretch(r).toFixed(3)})`);
+const before = r.p[N - 1].x; run(r, .4, [], t => pin.pos.x = t * 2); ok('the end lags behind a moving hand', r.p[N - 1].x - before < pin.pos.x * .8);
+// two forearms held out, and the rope wound round them by hand: one hand still, the other going round
+const w = new Rope(new V(0, 1.2, 0)), A = new V(.05, 1.2, 0), B = new V(-.05, 1.2, 0), caps = [A, B].map(c => ({ a: c.clone().add(new V(0, 0, .15)), b: c.clone().add(new V(0, 0, -.15)), r: .042 })), ax = new V(0, 0, -1), mid = new V(0, 1.2, 0);
+w.p.forEach((p, i) => { p.set(.4 - i * .05, 1.32, 0); w.o[i].copy(p); }); const p0 = { node: 10, pos: new V(.3, 1.30, 0) }, p1 = { node: 34, pos: new V(-.4, 1.3, 0) }; w.pins.set('l', p0); w.pins.set('r', p1);
+ok('straight past the wrists is no knot', Math.abs(w.wound(mid, ax, .21).turns) < .7); let got = null;
+run(w, 6, caps, t => { const a = 2.6 + t * 1.6, R = Math.max(.26, .55 - t * .06); if (!got) p1.pos.set(Math.cos(a) * R, 1.2 + Math.sin(a) * R, 0); const k = w.wound(mid, ax, .21); if (!got && Math.abs(k.turns) >= WIND && k.snug < .135) got = { ...k, t }; });
+ok('wound round and pulled tight it is a knot', !!got, got ? `(${got.turns.toFixed(2)} turns, ${got.t.toFixed(1)} s)` : JSON.stringify(w.wound(mid, ax, .21)));
+w.pins.clear(); w.knot(13, 1); w.bindTo(A, B, ax); run(w, 3, []); const T = w.tie, at = w.p.slice(T.a, T.b + 1).map(p => p.clone()); ok('what is round the wrists stays there', at.every(p => p.distanceTo(mid) < .17)); ok('the loose ends hang', w.p[0].y < 1.0 && w.p[N - 1].y < 1.0, `(${w.p[0].y.toFixed(2)}, ${w.p[N - 1].y.toFixed(2)})`);
+A.x += 1; B.x += 1; for (let i = 0; i < 100; i++) { w.bindTo(A, B, ax); w.step(DT, []); } ok('the knot goes with the hands, the ends follow', w.p[T.a].distanceTo(new V(1, 1.2, 0)) < .17 && w.p[0].x > .6); w.untie(); run(w, 3); ok('untied it all falls', w.p.every(p => p.y < .1));
+const c = new Rope(); ok('it can be sent and put back', c.unpack(JSON.parse(JSON.stringify(w.pack()))) && c.p[5].distanceTo(w.p[5]) < .02 && !c.unpack([1, 2]) && !c.unpack(Array(N * 3).fill('x')));
+const t0 = performance.now(); const b = new Rope(new V(0, 1, 0)); b.pins.set('a', { node: 0, pos: new V(0, 1, 0) }); run(b, 5, caps); console.log(`     ${((performance.now() - t0) / 360).toFixed(2)} ms a step`);
+
+/* ---- two players: 0 ties up 1 ---- */
+const pen = new Proxy({}, { get: (_, k) => k === 'createImageData' ? (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) : () => {}, set: () => true }); globalThis.document = { createElement: () => ({ getContext: () => pen }) };
+const { createRopes } = await import('../src/rope.js'), { createPhysics } = await import('../src/physics.js'), { Quaternion: Q, Matrix4: M4 } = await import('three'), nothing = new Proxy({}, { get: () => () => {} });
+const mail = [], down = new Q(), fwd = new Q().setFromUnitVectors(new V(0, 1, 0), new V(0, 0, 1)); // both hold their arms out along z
+const parts = at => Array.from({ length: 8 }, (_, no) => ({ no, pos: new V(...at), q: fwd.clone(), vel: new V() }));
+const bodies = [parts([0, 1, -1]), parts([0, 1, 0])], palms = [[new V(9, 1, 0), new V(9, 1, 0)], [new V(.06, 1.2, .3), new V(-.06, 1.2, .3)]], arms = () => { bodies.forEach((b, n) => [4, 7].forEach((k, i) => b[k].pos.copy(palms[n][i]))); };
+const mk = async no => { const P = await createPhysics([]), kicks = [], other = 1 - no, doll = n => ({ parts: bodies[n], off: [9, 9], gone: false }), D = [doll(0), doll(1)], capsOf = n => [4, 7].map((k, i) => ({ no: k - 1, r: .042, wa: palms[n][i].clone().add(new V(0, 0, -.25)), wb: palms[n][i].clone() }));
+  const R = createRopes({ add() {}, remove() {} }, { physics: P, sync: { on: true, me: no, things: new Map() }, players: { all: new Map([[other, { on: true, vel: new V(), hands: palms[other].map(palm => ({ palm })), body: { doll: D[other], get caps() { return capsOf(other); } } }]]) }, injury: { self: { alive: true, doll: D[no], get caps() { return capsOf(no); } } }, loco: { vel: new V(), kick: v => kicks.push(v.clone()) }, hand: palms[no].map(palm => ({ palm })), stencil: {}, reflMatrix: new M4(), tell: m => mail.push([other, JSON.parse(JSON.stringify(m))]), sfx: nothing, buzz() {}, loud: () => 1, side: () => 0 });
+  const prop = P.spawn('rope', new V(0, 1, .22)); prop.net = { id: 5 }; return { P, R, prop, kicks }; };
+const W = [await mk(0), await mk(1)], go = (s, f) => { for (let t = 0; t < s; t += DT) { f?.(t); arms(); for (const w of W) w.R.step(DT); for (const [to, m] of mail.splice(0)) W[to].R.hear(1 - to, m); } }; go(.02);
+for (const w of W) { const L = w.prop.rope; L.p.forEach((p, i) => { p.set(.6 - i * .05, 1.32, .218); L.o[i].copy(p); }); }
+palms[0][0].copy(W[0].prop.rope.p[8]); palms[0][1].copy(W[0].prop.rope.p[36]); ok('both hands take hold of it', W[0].R.grab(0, palms[0][0]) && W[0].R.grab(1, palms[0][1])); ok('  no hands tied yet', !W[1].R.bound);
+let when = 0; go(9, t => { if (W[0].prop.rope.tie) { when ||= t; return; } const a = 2.8 + t * 1.6, r = Math.max(.26, .60 - t * .06); palms[0][1].set(Math.cos(a) * r, 1.2 + Math.sin(a) * r, .218); });
+ok('winding it round held-out hands ties them, for both players', !!W[0].prop.rope.tie && W[1].R.bound && !W[0].R.bound, `(${when.toFixed(1)} s)`);
+const h = [new V(.5, 1.4, -.2), new V(-.5, 1.0, -.6)]; W[1].R.join(h); ok('tied hands move as one', h[0].distanceTo(h[1]) < .10 && Math.abs(h[0].y - 1.2) < .01); const free = [new V(1, 0, 0), new V()]; ok('  the other player\'s do not', !W[0].R.join(free) && free[0].x === 1);
+ok('you cannot undo the knot with your own tied hands', !W[1].R.grab(0, W[1].prop.rope.tie.at.clone(), .03)); W[1].kicks.length = 0; go(1, () => { palms[0][0].x += .02; palms[0][1].x += .02; }); ok('pulling the loose end drags you', W[1].kicks.length > 5 && W[1].kicks.at(-1).x > 0);
+W[0].R.release(0); W[0].R.release(1); go(.3); const T1 = W[0].prop.rope.tie; palms[0][0].copy(W[0].prop.rope.p[T1.a + 8]); W[0].R.grab(0, palms[0][0]); go(.3); ok('holding the knot does nothing', W[1].R.bound); go(1, t => palms[0][0].y = 1.25 + t * .5); ok('pulling hard at it undoes it for both', !W[1].R.bound && !W[0].prop.rope.tie); W[0].R.release(0);
+W[0].R.tieTold(W[0].prop.rope, { p: 1 }, 13, 1); go(.2); const K = W[0].prop.rope.tie.at.clone(); W[0].R.shot(K.clone().add(new V(1, 1, 0)), K.clone().add(new V(-1, 1, 0))); const missed = !!W[0].prop.rope.tie; W[0].R.shot(K.clone().add(new V(1, 0, 0)), K.clone().add(new V(-1, 0, 0))); go(.2); ok('a shot through it cuts it, a miss does not', missed && !W[1].R.bound);
+for (const m of [{ w: 'tie' }, { w: 'tie', p: 0, d: 'x', a: 1e9, s: 1 }, { w: 'grab', s: 0, n: -4 }, { w: 'grab', s: 7, n: 2 }, { w: 'drop', s: 1, x: [NaN] }, { w: 'toString' }, {}]) W[1].R.hear(0, { e: 'rope', i: 5, ...m }); go(1); ok('nonsense does no harm', W[1].prop.rope.p.every(p => Number.isFinite(p.x + p.y + p.z)));
+process.exit(bad ? 1 : 0);
